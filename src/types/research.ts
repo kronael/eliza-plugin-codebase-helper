@@ -1,0 +1,136 @@
+/**
+ * Status of a research request
+ */
+export type ResearchStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+
+/**
+ * What triggered the research request
+ * - low_similarity: Automatically triggered due to low knowledge match
+ * - explicit: User or agent explicitly requested research
+ * - follow_up: Follow-up research on a previous topic
+ */
+export type ResearchTrigger = 'low_similarity' | 'explicit' | 'follow_up';
+
+/**
+ * Topic categories for research requests
+ */
+export type ResearchTopic =
+  | 'plugins'
+  | 'actions'
+  | 'providers'
+  | 'services'
+  | 'evaluators'
+  | 'runtime'
+  | 'database'
+  | 'configuration'
+  | 'testing'
+  | 'deployment'
+  | 'general';
+
+/**
+ * Context for tracking where a research request originated
+ */
+export interface ResearchContext {
+  /** Room/channel ID where the request originated */
+  roomId?: string;
+  /** Entity/user ID who made the request */
+  entityId?: string;
+  /** World/server ID for the request */
+  worldId?: string;
+}
+
+/**
+ * A research request queued for background processing
+ */
+export interface ResearchRequest extends ResearchContext {
+  /** Unique identifier for the request */
+  id: string;
+  /** Categorized topic (extracted from question) */
+  topic: ResearchTopic | string;
+  /** The full research question */
+  question: string;
+  /** ISO timestamp when request was created */
+  requestedAt: string;
+  /** Current processing status */
+  status: ResearchStatus;
+  /** What triggered this research request */
+  trigger: ResearchTrigger;
+  /** Similarity score that triggered auto-research (0-1) */
+  similarity?: number;
+  /** Error message if status is 'failed' */
+  error?: string;
+  /** Research result if status is 'completed' */
+  result?: ResearchResult;
+}
+
+/**
+ * Result of a completed research request
+ */
+export interface ResearchResult {
+  /** Full comprehensive research findings stored in facts */
+  comprehensive: string;
+  /** Concise direct answer for the user */
+  answer: string;
+  /** Absolute file paths that were referenced */
+  sources: string[];
+  /** ISO timestamp when research completed */
+  completedAt: string;
+}
+
+/**
+ * Configuration options for research requests
+ */
+export interface ResearchConfig {
+  /** Maximum time to wait for research (ms) */
+  timeout?: number;
+  /** Maximum question length */
+  maxQuestionLength?: number;
+  /** Minimum question length */
+  minQuestionLength?: number;
+  /** Maximum queue size */
+  maxQueueSize?: number;
+}
+
+/**
+ * Type guard to check if a value is a valid ResearchRequest
+ */
+export function isResearchRequest(value: unknown): value is ResearchRequest {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const obj = value as Record<string, unknown>;
+
+  return (
+    typeof obj.id === 'string' &&
+    obj.id.length > 0 &&
+    typeof obj.topic === 'string' &&
+    obj.topic.length > 0 &&
+    typeof obj.question === 'string' &&
+    obj.question.length > 0 &&
+    typeof obj.requestedAt === 'string' &&
+    typeof obj.status === 'string' &&
+    ['pending', 'in_progress', 'completed', 'failed'].includes(obj.status) &&
+    typeof obj.trigger === 'string' &&
+    ['low_similarity', 'explicit', 'follow_up'].includes(obj.trigger)
+  );
+}
+
+/**
+ * Type guard to check if a value is a valid ResearchResult
+ */
+export function isResearchResult(value: unknown): value is ResearchResult {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const obj = value as Record<string, unknown>;
+
+  return (
+    typeof obj.comprehensive === 'string' &&
+    typeof obj.answer === 'string' &&
+    Array.isArray(obj.sources) &&
+    obj.sources.every((s) => typeof s === 'string') &&
+    typeof obj.completedAt === 'string'
+  );
+}

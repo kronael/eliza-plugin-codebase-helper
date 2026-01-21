@@ -1,0 +1,52 @@
+{
+  "name": "@elizaos/plugin-codebase-helper",
+  "version": "0.1.0",
+  "description": "Intelligent codebase helper with automated research and knowledge building using Claude Code",
+  "author": "Ondrej Vostal <ondrej@vostal.net>",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kronael/eliza-plugin-codebase-helper"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "elizaos",
+    "plugin",
+    "codebase",
+    "code-search",
+    "knowledge-base",
+    "research",
+    "claude-code"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "lint": "prettier --check src/",
+    "format": "prettier --write src/"
+  },
+  "dependencies": {
+    "@elizaos/core": "workspace:*",
+    "yaml": "^2.8.2"
+  },
+  "devDependencies": {
+    "tsup": "^8.0.0",
+    "typescript": "^5.0.0"
+  }
+}

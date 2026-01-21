@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CodeHelper Dashboard</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0d1117;
+      color: #c9d1d9;
+      padding: 20px;
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+    h1 { color: #58a6ff; margin-bottom: 20px; }
+    h2 { color: #8b949e; font-size: 14px; text-transform: uppercase; margin-bottom: 10px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+    .card {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 20px;
+    }
+    .stat-value { font-size: 36px; font-weight: bold; color: #58a6ff; }
+    .stat-label { color: #8b949e; font-size: 14px; }
+    .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; }
+    .stat-item { text-align: center; padding: 15px; background: #0d1117; border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { padding: 10px; text-align: left; border-bottom: 1px solid #30363d; }
+    th { color: #8b949e; font-weight: 500; }
+    .success { color: #3fb950; }
+    .failure { color: #f85149; }
+    .query { font-family: monospace; font-size: 13px; color: #c9d1d9; }
+    .action-tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 11px;
+      background: #21262d;
+      color: #8b949e;
+    }
+    .refresh-btn {
+      background: #238636;
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .refresh-btn:hover { background: #2ea043; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    .time { color: #8b949e; font-size: 12px; }
+    .bar-chart { margin-top: 10px; }
+    .bar-item { display: flex; align-items: center; margin-bottom: 8px; }
+    .bar-label { width: 120px; font-size: 12px; color: #8b949e; }
+    .bar-container { flex: 1; height: 20px; background: #21262d; border-radius: 4px; overflow: hidden; }
+    .bar-fill { height: 100%; background: #238636; transition: width 0.3s; }
+    .bar-value { width: 50px; text-align: right; font-size: 12px; color: #c9d1d9; }
+    .live-indicator { display: inline-block; width: 8px; height: 8px; background: #3fb950; border-radius: 50%; margin-right: 8px; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1><span class="live-indicator"></span>CodeHelper Dashboard</h1>
+    <button class="refresh-btn" onclick="loadStats()">Refresh</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Overview</h2>
+      <div class="stat-grid">
+        <div class="stat-item">
+          <div class="stat-value" id="totalQueries">-</div>
+          <div class="stat-label">Total Queries</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-value" id="uniqueUsers">-</div>
+          <div class="stat-label">Unique Users</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-value" id="successRate">-</div>
+          <div class="stat-label">Success Rate</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-value" id="avgTime">-</div>
+          <div class="stat-label">Avg Response</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Actions Breakdown</h2>
+      <div class="bar-chart" id="actionsChart"></div>
+    </div>
+
+    <div class="card">
+      <h2>Top Queries</h2>
+      <table>
+        <thead><tr><th>Query</th><th>Count</th></tr></thead>
+        <tbody id="topQueries"></tbody>
+      </table>
+    </div>
+
+    <div class="card" style="grid-column: span 2;">
+      <h2>Recent Activity</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>User</th>
+            <th>Query</th>
+            <th>Action</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="recentActivity"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = '/api/codebase-helper';
+
+    async function loadStats() {
+      try {
+        const res = await fetch(`${API_BASE}/stats`);
+        const stats = await res.json();
+        renderStats(stats);
+      } catch (e) {
+        console.error('Failed to load stats:', e);
+        // Use mock data for demo
+        renderStats(getMockData());
+      }
+    }
+
+    function getMockData() {
+      return {
+        totalQueries: 0,
+        uniqueUsers: 0,
+        successRate: 0,
+        avgResponseTime: 0,
+        actionBreakdown: {},
+        topQueries: [],
+        recentActivity: []
+      };
+    }
+
+    function renderStats(stats) {
+      document.getElementById('totalQueries').textContent = stats.totalQueries;
+      document.getElementById('uniqueUsers').textContent = stats.uniqueUsers;
+      document.getElementById('successRate').textContent = stats.successRate + '%';
+      document.getElementById('avgTime').textContent = stats.avgResponseTime + 'ms';
+
+      // Actions chart
+      const actionsEl = document.getElementById('actionsChart');
+      const maxAction = Math.max(...Object.values(stats.actionBreakdown), 1);
+      actionsEl.innerHTML = Object.entries(stats.actionBreakdown)
+        .sort((a, b) => b[1] - a[1])
+        .map(([action, count]) => `
+          <div class="bar-item">
+            <div class="bar-label">${action.replace('_', ' ')}</div>
+            <div class="bar-container">
+              <div class="bar-fill" style="width: ${(count / maxAction) * 100}%"></div>
+            </div>
+            <div class="bar-value">${count}</div>
+          </div>
+        `).join('') || '<div class="stat-label">No data yet</div>';
+
+      // Top queries
+      const topEl = document.getElementById('topQueries');
+      topEl.innerHTML = stats.topQueries.map(q => `
+        <tr>
+          <td class="query">${escapeHtml(q.query)}</td>
+          <td>${q.count}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="2" class="stat-label">No queries yet</td></tr>';
+
+      // Recent activity
+      const recentEl = document.getElementById('recentActivity');
+      recentEl.innerHTML = stats.recentActivity.map(e => `
+        <tr>
+          <td class="time">${formatTime(e.timestamp)}</td>
+          <td>${e.userName || 'user'}</td>
+          <td class="query">${escapeHtml(e.query.slice(0, 50))}${e.query.length > 50 ? '...' : ''}</td>
+          <td><span class="action-tag">${e.action}</span></td>
+          <td class="${e.success ? 'success' : 'failure'}">${e.success ? '✓' : '✗'}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="5" class="stat-label">No activity yet</td></tr>';
+    }
+
+    function formatTime(ts) {
+      return new Date(ts).toLocaleTimeString();
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    // Initial load and auto-refresh
+    loadStats();
+    setInterval(loadStats, 30000);
+  </script>
+</body>
+</html>
