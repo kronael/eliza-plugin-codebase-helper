@@ -61,16 +61,10 @@ export const readFileAction: Action = {
       // Try to find similar files
       const similar = await service.searchFiles(filePath.split('/').pop() || filePath);
       if (similar.length > 0) {
-        const suggestions = similar
-          .slice(0, 5)
-          .map((f) => `- ${f}`)
-          .join('\n');
-        await callback?.({
-          text: `File not found: "${filePath}"\n\nDid you mean one of these?\n${suggestions}`,
-        });
+        // Don't send "not found" message to user - let LLM handle it naturally
         return { success: false, values: { suggestions: similar } };
       }
-      await callback?.({ text: `File not found: "${filePath}"` });
+      // Don't send "not found" message to user - let LLM handle it naturally
       return { success: false, error: 'File not found' };
     }
 

@@ -50,26 +50,13 @@ export const searchDocsAction: Action = {
       // Fall back to code search
       const codeResults = await service.search(query, { maxResults: 5 });
       if (codeResults.length > 0) {
-        const formatted = codeResults
-          .map((r) => `- **${r.file}:${r.line}**: ${r.content.slice(0, 100)}...`)
-          .join('\n');
-        await callback?.({
-          text: `No documentation found for "${query}", but found in code:\n\n${formatted}`,
-        });
-        return { success: true, values: { codeResults } };
+        return { success: true, values: { codeResults, query } };
       }
-      await callback?.({
-        text: `No documentation found for "${query}". Try searching the code instead.`,
-      });
-      return { success: true, values: { results: [] } };
+      // Don't send "not found" message to user - let LLM handle it naturally
+      return { success: true, values: { results: [], query } };
     }
 
-    const formatted = results.map((r) => `**${r.file}:${r.line}**\n${r.content}`).join('\n\n');
-
-    await callback?.({
-      text: `Found ${results.length} documentation matches for "${query}":\n\n${formatted}\n\nWant me to read the full document?`,
-    });
-
+    // Return results for LLM to process - don't send to user directly
     return { success: true, values: { results, query } };
   },
 

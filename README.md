@@ -1,6 +1,8 @@
-# Plugin Codebase Helper
+# @elizaos/plugin-codebase-helper
 
 A Discord bot plugin for ElizaOS that provides controlled, session-based codebase assistance.
+
+**Status**: Ready for npm publishing
 
 ## What It Does
 
@@ -75,16 +77,83 @@ The research system runs automatically. Configure via character settings:
   "settings": {
     "codebase": {
       "rootPath": "/path/to/your/project"
+    },
+    "research": {
+      "focus": "Your Project Name",
+      "description": "Brief description of the project ecosystem",
+      "githubOrg": "your-github-org",
+      "relatedProjects": [
+        {
+          "name": "Project A",
+          "description": "Main application",
+          "repos": ["repo-name-a"]
+        }
+      ],
+      "additionalContext": [
+        "Related systems or integrations",
+        "Key technical areas"
+      ]
     }
   }
 }
 ```
 
+**CODEBASE_DIR Configuration:**
+
+Research stores git clones persistently for reuse across sessions:
+
+```bash
+# Priority chain for codebase directory:
+CODEBASE_DIR env var → PREFIX/data/codebase → ./data/codebase
+
+# Examples:
+export CODEBASE_DIR="/srv/research/repos"  # Explicit path
+export PREFIX="/srv"                       # Uses /srv/data/codebase
+# (no env vars)                            # Uses ./data/codebase
+```
+
+This ensures cloned repositories persist and can be reused in future research sessions.
+
 **Requirements:**
 - Claude Code CLI (`claude`) must be installed and in PATH
-- Research runs every 30 seconds (polling)
-- 5 minute timeout per research request
+- Processes pending research requests at 1 second intervals
+- 30 minute timeout per research request (allows deep exploration of multiple repos)
 - Maximum 100 pending requests in queue
+- Progress updates sent at 2, 5, 10, and 15 minutes during long research sessions
+
+### Research Methodology
+
+The research service follows a **validation-first approach** to ensure quality:
+
+**Step 0: Validate Understanding** (CRITICAL)
+- If the question mentions unfamiliar products or features, research stops first
+- Uses WebSearch to understand concepts before diving into code
+- Verifies repository names exist before attempting to clone
+- Prevents wasting time on wrong repos or incorrect assumptions
+
+**Why This Matters:**
+- Example: "developer bonds" → Search "developer bonds documentation" first
+- Discovers it's a separate product with its own repository
+- Finds the correct repo name before cloning
+- Avoids 30 minutes exploring the wrong codebase
+
+**Research Flow:**
+1. **Validate** → Understand the question via web search if needed
+2. **Search** → Use Glob/Grep to find relevant files in existing clones
+3. **Clone** → Only clone new repos after confirming they exist
+4. **Read** → Read 3-5 most relevant files completely
+5. **Verify** → Cross-reference between files for accuracy
+6. **Document** → Update repo's CLAUDE.md with findings
+
+**Progress Updates:**
+Long research sessions provide staged updates:
+- 2 minutes: "Still researching, diving deep..."
+- 5 minutes: "Deep dive in progress, reading documentation..."
+- 10 minutes: "Comprehensive analysis, cross-referencing files..."
+- 15 minutes: "Finalizing findings and compiling report..."
+
+**Institutional Knowledge:**
+Research can write to CLAUDE.md files in cloned repositories to maintain context across sessions. This builds cumulative knowledge over time.
 
 ### Research Cache Keys
 
@@ -638,9 +707,12 @@ const research = runtime.getService<ResearchService>('research_processor');
 1. Verify `claude` CLI is installed: `which claude`
 2. Check `codebase.rootPath` is set correctly in character settings
 3. Look for errors in logs: "Research failed" or "Claude Code exited"
-4. Research has 5 minute timeout - complex questions may timeout
+4. Research has 30 minute timeout - allows deep exploration but complex questions still may timeout
 5. Check queue isn't full (max 100 pending requests)
-6. Verify research service started: look for "ResearchService started" in logs
+6. Verify research service started: look for "research service started" in logs
+7. Check CODEBASE_DIR is accessible and writable
+8. If research completes but answer is poor, check research.focus settings in character file
+9. Watch for progress updates during long research sessions (2, 5, 10, 15 min marks)
 
 ### Knowledge not being used
 

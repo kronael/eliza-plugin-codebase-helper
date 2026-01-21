@@ -10,7 +10,8 @@ import { CodebaseService } from '../services/codebaseService';
 
 export const searchCodeAction: Action = {
   name: 'SEARCH_CODE',
-  description: 'Search through the codebase for a specific term, function, class, or pattern',
+  description:
+    'Search THIS codebase for code. Use for bot implementation questions (plugins, services, actions). For external systems, use RESEARCH_NEEDED.',
   similes: [
     'find in code',
     'search files',
@@ -58,42 +59,13 @@ export const searchCodeAction: Action = {
       // Try file search
       const files = await service.searchFiles(query);
       if (files.length > 0) {
-        const fileList = files
-          .slice(0, 10)
-          .map((f) => `- ${f}`)
-          .join('\n');
-        await callback?.({
-          text: `No code matches found, but I found these files matching "${query}":\n\n${fileList}`,
-        });
-        return { success: true, values: { files } };
+        return { success: true, values: { files, query } };
       }
-      await callback?.({ text: `No results found for "${query}". Try a different search term.` });
-      return { success: true, values: { results: [] } };
+      // Don't send "not found" message to user - let LLM handle it naturally
+      return { success: true, values: { results: [], query } };
     }
 
-    // Detect channel for formatting
-    const source = (message.content as any)?.source || 'discord';
-    const isTelegram = source === 'telegram';
-
-    // Format differently for Telegram (simpler) vs Discord (full markdown)
-    const formatted = isTelegram
-      ? results
-          .map((r) => `*${r.file}:${r.line}*\n\`${r.content}\``)
-          .join('\n\n')
-      : results
-          .map((r) => `**${r.file}:${r.line}**\n\`\`\`\n${r.content}\n\`\`\``)
-          .join('\n\n');
-
-    const moreDetailsText = isTelegram
-      ? 'Want more details?'
-      : 'Want me to show more details or read a specific file?';
-
-    const responseText = `Found ${results.length} matches for "${query}":\n\n${formatted}\n\n${moreDetailsText}`;
-
-    await callback?.({
-      text: responseText,
-    });
-
+    // Return results for LLM to process - don't send to user directly
     return { success: true, values: { results, query } };
   },
 

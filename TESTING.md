@@ -8,7 +8,7 @@ Test the plugin without Discord integration.
 
 ```bash
 # From project root
-cd /home/onvos/app/project-evangelist
+cd /path/to/your/project
 
 # Build the plugin
 bun run build

@@ -26,7 +26,7 @@ export const sessionGuardProvider: Provider = {
         text: `
 ## User Banned
 This user is banned. Do NOT respond to them at all. Completely ignore their message.
-`
+`,
       };
     }
 
@@ -40,7 +40,7 @@ You are interacting with a master/admin user. You should:
 - Process commands like "help @user", "stop helping", "list sessions", "ban @user", "unban @user"
 - They can start and stop help sessions for other users
 - They can ban/unban users
-`
+`,
       };
     }
 
@@ -60,7 +60,7 @@ There is an active help session for this user.
 - Messages so far: ${session.messageCount}
 
 Provide full codebase assistance to this user. When they say "resolved" or "fixed", acknowledge and the session will end.
-`
+`,
       };
     }
 
@@ -83,11 +83,11 @@ Provide full codebase assistance to this user. When they say "resolved" or "fixe
       if (isAskingForHelp) {
         // Let the requestHelpAction handle this
         return {
-        text: `
+          text: `
 ## Help Request
 User is asking for help. The REQUEST_HELP action should handle this and start a session.
-`
-      };
+`,
+        };
       }
 
       return {
@@ -100,16 +100,16 @@ This user does not have an active help session. You should:
 
 Respond with something like:
 "Hi! I can help you explore the codebase. Just say **'I need help'** to start a session, and I'll assist you."
-`
+`,
       };
     }
 
     // Not in restricted mode - help everyone
     return {
-        text: `
+      text: `
 ## Open Mode
 No session restrictions. Provide full codebase assistance to all users.
-`
-      };
+`,
+    };
   },
 };

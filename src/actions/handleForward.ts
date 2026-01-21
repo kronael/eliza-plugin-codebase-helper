@@ -87,71 +87,33 @@ export const handleForwardAction: Action = {
     }
 
     // Determine the type of question and search accordingly
-    const questionLower = extractedQuestion.toLowerCase();
-
-    let response = '';
-    let searchResults: unknown = null;
-
-    // Check if it's a "how to" question -> search docs first
-    if (
-      questionLower.includes('how') ||
-      questionLower.includes('what is') ||
-      questionLower.includes('explain')
-    ) {
-      const docResults = await service.searchDocs(extractedQuestion);
-      if (docResults.length > 0) {
-        const formatted = docResults
-          .slice(0, 3)
-          .map((r) => `**${r.file}:${r.line}**\n${r.content}`)
-          .join('\n\n');
-        response = `📚 **From documentation:**\n\n${formatted}`;
-        searchResults = docResults;
-      }
-    }
-
-    // Also search code
+    // Search for both docs and code
+    const docResults = await service.searchDocs(extractedQuestion);
     const codeResults = await service.search(extractedQuestion, { maxResults: 5 });
-    if (codeResults.length > 0) {
-      const formatted = codeResults
-        .slice(0, 3)
-        .map((r) => `\`${r.file}:${r.line}\` - ${r.content.slice(0, 80)}...`)
-        .join('\n');
 
-      if (response) {
-        response += `\n\n💻 **In code:**\n${formatted}`;
-      } else {
-        response = `💻 **Found in code:**\n${formatted}`;
-      }
-      searchResults = searchResults || codeResults;
-    }
-
-    if (!response) {
-      // Try file search as fallback
+    // Try file search as fallback if no results
+    let fileResults: string[] = [];
+    if (docResults.length === 0 && codeResults.length === 0) {
       const keywords = extractedQuestion.split(/\s+/).filter((w) => w.length > 3);
       for (const keyword of keywords) {
         const files = await service.searchFiles(keyword);
         if (files.length > 0) {
-          response = `🔍 I couldn't find an exact match, but these files might be relevant:\n\n${files
-            .slice(0, 5)
-            .map((f) => `- ${f}`)
-            .join('\n')}`;
-          searchResults = files;
+          fileResults = files;
           break;
         }
       }
     }
 
-    if (!response) {
-      response = `I searched for "${extractedQuestion}" but couldn't find specific information. Could you rephrase or provide more context?`;
-    }
-
-    await callback?.({
-      text: `**Answering forwarded question:** "${extractedQuestion.slice(0, 60)}${extractedQuestion.length > 60 ? '...' : ''}"\n\n${response}\n\n*Want me to dig deeper into any of these?*`,
-    });
-
+    // Return results for LLM to process - don't send to user directly
     return {
       success: true,
-      values: { originalQuestion: extractedQuestion, results: searchResults },
+      values: {
+        originalQuestion: extractedQuestion,
+        docResults,
+        codeResults,
+        fileResults,
+        query: extractedQuestion,
+      },
     };
   },
 
@@ -218,29 +180,8 @@ export const askAboutAction: Action = {
     const docResults = await service.searchDocs(text);
     const codeResults = await service.search(text, { maxResults: 5 });
 
-    let response = '';
-
-    if (docResults.length > 0) {
-      response += `📚 **Documentation:**\n${docResults
-        .slice(0, 2)
-        .map((r) => `- ${r.file}: ${r.content.slice(0, 100)}...`)
-        .join('\n')}\n\n`;
-    }
-
-    if (codeResults.length > 0) {
-      response += `💻 **Code references:**\n${codeResults
-        .slice(0, 3)
-        .map((r) => `- \`${r.file}:${r.line}\``)
-        .join('\n')}`;
-    }
-
-    if (!response) {
-      response =
-        "I couldn't find specific information about that. Try asking about:\n- Specific files or functions\n- How to do something\n- Where something is defined";
-    }
-
-    await callback?.({ text: response.trim() });
-    return { success: true, values: { docResults, codeResults } };
+    // Return results for LLM to process - don't send to user directly
+    return { success: true, values: { docResults, codeResults, query: text } };
   },
 
   examples: [

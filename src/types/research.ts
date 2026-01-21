@@ -61,6 +61,8 @@ export interface ResearchRequest extends ResearchContext {
   error?: string;
   /** Research result if status is 'completed' */
   result?: ResearchResult;
+  /** Recent conversation history for context (formatted as chat transcript) */
+  conversationContext?: string;
 }
 
 /**

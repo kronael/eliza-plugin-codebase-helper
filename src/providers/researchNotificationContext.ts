@@ -40,22 +40,27 @@ export const researchNotificationContextProvider: Provider = {
         logger.info(`[research] injecting failure notification for ${notification.topic}`);
 
         return {
-          text: `# Research Failed
+          text: `# Research Failed - User Needs Help
 
 You recently queued research for "${notification.topic}" but it ${notification.errorType || 'failed'}.
 
-IMPORTANT: Inform the user about the failure and offer alternatives.
+## Context
+Research Question: ${notification.question}
+Error: ${notification.error}
 
-## Research Question
-${notification.question}
+## Your Task
+The user just received an apologetic message about the failure. Now you should:
+1. Acknowledge their frustration empathetically
+2. Offer to help them refine their question
+3. Suggest specific ways to narrow down (based on the error and question)
+4. Offer alternative approaches (quick search, different phrasing, breaking into parts)
 
-## Error
-${notification.error}
+IMPORTANT: Be helpful and encouraging. The user is trying to learn something - help them ask better questions rather than just saying "be more specific."
 
-Suggest to the user that they:
-- Try rephrasing the question
-- Ask a more specific question
-- Or you can attempt a quick search instead of deep research`
+Consider:
+- What makes their question too broad or unclear?
+- What specific aspects could they focus on?
+- Are there alternative approaches that might work better?`,
         };
       }
 
@@ -81,10 +86,13 @@ ${notification.answer}
 
 ${sourcesText}
 
-The user may ask follow-up questions about this research. Use the findings above to inform your response.`
+The user may ask follow-up questions about this research. Use the findings above to inform your response.`,
       };
     } catch (error) {
-      logger.error('[research] error getting notification:', error instanceof Error ? error.message : String(error));
+      logger.error(
+        '[research] error getting notification:',
+        error instanceof Error ? error.message : String(error)
+      );
       return { text: '' };
     }
   },

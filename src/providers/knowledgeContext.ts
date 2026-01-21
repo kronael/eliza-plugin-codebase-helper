@@ -98,9 +98,7 @@ The RESEARCH_NEEDED action will auto-trigger to gather information about this to
       const context = allFacts
         .filter(
           (f) =>
-            f.similarity != null &&
-            f.similarity >= LOW_SIMILARITY &&
-            f.similarity < HIGH_SIMILARITY
+            f.similarity != null && f.similarity >= LOW_SIMILARITY && f.similarity < HIGH_SIMILARITY
         )
         .slice(0, MAX_CONTEXT);
 

@@ -6,23 +6,23 @@ import type { ResearchResult } from '../types/research';
 import { FactsService } from './factsService';
 
 const POLL_INTERVAL = 1000;
-const TIMEOUT = 180000;
+const TIMEOUT = 1800000; // 30 min
 const MAX_QUESTION = 5000;
 const MAX_QUEUE = 100;
 const MIN_QUESTION = 3;
 const MAX_AGE = 24 * 60 * 60 * 1000;
-/** Minimum length for a finding to be considered valid */
 const MIN_FINDING_LENGTH = 20;
-/** Pattern to detect list item markers */
 const LIST_MARKER_PATTERN = /^[\s]*[-*\d.)\]]+\s*/;
 
-// Claude Code tool access - read-only operations plus git clone and web research
+// Read-only tools + Write(*/CLAUDE.md) for institutional knowledge
+// NOTE: npm/bun removed - can execute arbitrary code via package.json scripts
 const ALLOWED_TOOLS = [
   'Read',
   'Glob',
   'Grep',
   'WebSearch',
   'WebFetch',
+  'Write(*/CLAUDE.md)',
   'Bash(ls:*)',
   'Bash(find:*)',
   'Bash(tree:*)',
@@ -35,45 +35,85 @@ const ALLOWED_TOOLS = [
   'Bash(git:*)',
   'Bash(curl:*)',
   'Bash(wget:*)',
-  'Bash(npm:*)',
-  'Bash(bun:*)',
 ].join(',');
 
-const DISALLOWED_TOOLS = ['Edit', 'Write', 'NotebookEdit'].join(',');
+const DISALLOWED_TOOLS = ['Edit', 'NotebookEdit'].join(',');
 
-const PROMPT = `Research the following question about this codebase or related topics.
+// Output format - concise, CLAUDE.md style
+const OUTPUT_FORMAT = `
+# Output Format
+
+---COMPREHENSIVE---
+[Detailed findings with file:line references and code quotes]
+
+---ANSWER---
+[2-3 paragraph summary]
+
+---SOURCES---
+[Files read and URLs fetched, one per line]
+
+---END---
+
+Include file paths with line numbers. Quote code. No guessing.`;
+
+function buildResearchPrompt(runtime: IAgentRuntime): string {
+  const researchSettings = runtime.character?.settings?.research as any;
+
+  // Context from character settings
+  const focus = researchSettings?.focus || 'this codebase';
+  const githubOrg = researchSettings?.githubOrg || '';
+  const projects = researchSettings?.relatedProjects || [];
+  const additionalContext = researchSettings?.additionalContext || [];
+  const websites = researchSettings?.websites || [];
+  const documentation = researchSettings?.documentation || [];
+
+  // Build projects list
+  const projectsList = projects
+    .map(
+      (p: any) =>
+        `- **${p.name}**: ${p.description}${p.repos && p.repos.length > 0 ? ` (repos: ${p.repos.join(', ')})` : ''}`
+    )
+    .join('\n');
+
+  // Build known repos list
+  const knownRepos = projects
+    .flatMap((p: any) => p.repos || [])
+    .map((repo: string) => `- https://github.com/${githubOrg}/${repo}`)
+    .join('\n');
+
+  // Build additional context list
+  const contextList = additionalContext.map((c: string) => `- ${c}`).join('\n');
+
+  // Build websites list
+  const websitesList = websites.map((w: any) =>
+    typeof w === 'string' ? `- ${w}` : `- ${w.url}${w.description ? ` - ${w.description}` : ''}`
+  ).join('\n');
+
+  // Build documentation list
+  const docsList = documentation.map((d: any) =>
+    typeof d === 'string' ? `- ${d}` : `- ${d.url}${d.description ? ` - ${d.description}` : ''}`
+  ).join('\n');
+
+  // Build context section
+  let contextSection = `# Context: ${focus.toUpperCase()}\n`;
+  if (projectsList) contextSection += `\n**Projects:**\n${projectsList}\n`;
+  if (knownRepos) contextSection += `\n**Repositories** (GitHub: ${githubOrg}):\n${knownRepos}\n`;
+  if (websitesList) contextSection += `\n**Websites:**\n${websitesList}\n`;
+  if (docsList) contextSection += `\n**Documentation:**\n${docsList}\n`;
+  if (contextList) contextSection += `\n**Additional context:**\n${contextList}\n`;
+
+  return `Research the following question.
 
 QUESTION: {{QUESTION}}
 
-Instructions:
-1. Use WebSearch and WebFetch to research online documentation, articles, and resources
-2. Clone relevant repositories using git commands if needed
-3. Use ls, find, tree to explore directory structure
-4. Search for relevant files using Glob and Grep
-5. Read 2-4 key files to understand the answer
-6. Run npm, bun, or other commands to gather information (read-only)
-7. Provide a clear, accurate response with sources
+${contextSection}
+# Workspace
 
-Note: You have read-only access. You can:
-- Research online (WebSearch, WebFetch)
-- Clone repos (git clone)
-- List files and explore directories
-- Search and read code
-- Run read-only commands
-But you CANNOT edit or write files.
+- **{{CODEBASE_DIR}}**: Persistent storage for git clones (check here first before cloning)
+- **Current dir**: {{CODEBASE_ROOT}} (the bot's codebase)
 
-Format your response EXACTLY like this:
-
----COMPREHENSIVE---
-[Detailed findings with file paths, code snippets, and sources]
-
----ANSWER---
-[Concise 2-3 paragraph answer]
-
----SOURCES---
-[List files you read and URLs you referenced, one per line]
-
----END---`;
+${OUTPUT_FORMAT}`;
+}
 
 export class ResearchService extends Service {
   static serviceType = 'research_processor' as const;
@@ -82,6 +122,7 @@ export class ResearchService extends Service {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private processing = false;
   private codebaseRoot: string = process.cwd();
+  private codebaseDir: string = process.env.CODEBASE_DIR || '/tmp/codebase';
 
   constructor(runtime?: IAgentRuntime) {
     super(runtime);
@@ -95,6 +136,14 @@ export class ResearchService extends Service {
     if (codebaseSettings?.rootPath) {
       service.codebaseRoot = codebaseSettings.rootPath as string;
     }
+
+    // Set codebase directory for persistent research data (git clones, etc)
+    // Priority: CODEBASE_DIR env var > PREFIX/data/codebase > ./data/codebase
+    const prefix = process.env.PREFIX || '';
+    const defaultPath = prefix ? `${prefix}/data/codebase` : './data/codebase';
+
+    service.codebaseDir = process.env.CODEBASE_DIR || defaultPath;
+    logger.info(`[research] codebase directory (persistent): ${service.codebaseDir}`);
 
     service.pollTimer = setInterval(() => {
       service.processQueue().catch((e) => {
@@ -151,9 +200,22 @@ export class ResearchService extends Service {
           req.status = 'in_progress';
           await this.saveQueue(queue);
 
-          const result = await this.research(req.question);
+          const progressTimers = this.startProgressUpdates(req);
 
-          await this.storeFact(req, result.comprehensive);
+          let result: ResearchResult;
+          try {
+            result = await this.research(req.question, req.conversationContext);
+            await this.storeFact(req, result.comprehensive);
+
+            if (progressTimers) {
+              progressTimers.forEach((timer) => clearTimeout(timer));
+            }
+          } catch (error) {
+            if (progressTimers) {
+              progressTimers.forEach((timer) => clearTimeout(timer));
+            }
+            throw error;
+          }
 
           req.status = 'completed';
           req.result = result;
@@ -161,8 +223,8 @@ export class ResearchService extends Service {
 
           logger.info(`[research] completed: ${req.topic}`);
 
-          // Send automatic notification to user
           await this.sendCompletionNotification(req);
+          await this.generateAndSendResponse(req);
         } catch (error) {
           const msg = (error as Error)?.message || String(error);
           logger.error(`[research] failed ${req.id}: ${msg}`);
@@ -171,12 +233,14 @@ export class ResearchService extends Service {
           req.error = msg;
           await this.saveQueue(queue);
 
-          // Notify user of failure
           await this.sendFailureNotification(req, msg);
         }
       }
     } catch (error) {
-      logger.error('[research] queue processing failed:', (error as Error)?.message || String(error));
+      logger.error(
+        '[research] queue processing failed:',
+        (error as Error)?.message || String(error)
+      );
     } finally {
       this.processing = false;
     }
@@ -220,7 +284,7 @@ export class ResearchService extends Service {
     });
   }
 
-  private async research(question: string): Promise<ResearchResult> {
+  private async research(question: string, conversationContext?: string): Promise<ResearchResult> {
     if (!question || question.trim().length < MIN_QUESTION) {
       throw new Error(`QuestionTooShort: min ${MIN_QUESTION} chars`);
     }
@@ -229,13 +293,31 @@ export class ResearchService extends Service {
     }
 
     const sanitized = question.trim().slice(0, MAX_QUESTION);
-    const prompt = PROMPT.replace('{{QUESTION}}', sanitized);
+
+    const basePrompt = buildResearchPrompt(this.runtime);
+
+    const contextSection = conversationContext
+      ? `\n\n# Conversation Context\n\nRecent conversation in this channel:\n\`\`\`\n${conversationContext}\n\`\`\`\n\nUse this context to understand references like "that", "it", "the thing we discussed", etc.\n`
+      : '';
+
+    const promptWithDirs = (basePrompt + contextSection)
+      .replace('{{QUESTION}}', sanitized)
+      .replace('{{CODEBASE_DIR}}', this.codebaseDir)
+      .replace('{{CODEBASE_ROOT}}', this.codebaseRoot);
+
+    logger.debug(`[research] codebase dir: ${this.codebaseDir}`);
+    logger.info(
+      `[research] question: "${sanitized.substring(0, 100)}${sanitized.length > 100 ? '...' : ''}"`
+    );
+    if (conversationContext) {
+      logger.debug(`[research] context: ${conversationContext.length} chars`);
+    }
 
     const proc = Bun.spawn(
       [
         'claude',
         '-p',
-        prompt,
+        promptWithDirs,
         '--allowedTools',
         ALLOWED_TOOLS,
         '--disallowedTools',
@@ -271,28 +353,34 @@ export class ResearchService extends Service {
         timeout,
       ]);
 
-      // Clear timeout on success
       if (timeoutId) {
         clearTimeout(timeoutId);
         timeoutId = null;
       }
 
       if (exitCode !== 0) {
+        logger.error(`[research] claude exited with code ${exitCode}`);
+        logger.error(`[research] stderr: ${stderr.substring(0, 500)}`);
         throw new Error(`ClaudeExit ${exitCode}: ${stderr.trim() || 'unknown'}`);
       }
 
       if (!output || output.trim().length === 0) {
+        logger.error('[research] claude returned empty output');
+        logger.debug(`[research] stderr: ${stderr.substring(0, 500)}`);
         throw new Error('EmptyOutput: claude returned nothing');
       }
 
-      return this.parseOutput(output);
+      logger.debug(`[research] claude output: ${output.length} chars`);
+
+      const result = this.parseOutput(output);
+      logger.debug(`[research] parsed ${result.sources.length} sources`);
+
+      return result;
     } catch (error) {
-      // Clear timeout on error
       if (timeoutId) {
         clearTimeout(timeoutId);
       }
 
-      // Ensure process is killed
       try {
         proc.kill();
       } catch {
@@ -373,10 +461,6 @@ export class ResearchService extends Service {
     }
   }
 
-  /**
-   * Parse comprehensive research text into individual fact strings.
-   * Handles various formats: bullet lists, numbered lists, paragraphs.
-   */
   private parseFindings(text: string): string[] {
     const findings: string[] = [];
     const lines = text.split('\n');
@@ -450,6 +534,55 @@ export class ResearchService extends Service {
     return found?.result ?? null;
   }
 
+  private async getConversationContext(roomId?: string): Promise<string | undefined> {
+    if (!roomId) {
+      return undefined;
+    }
+
+    try {
+      // Get configuration from character settings with sensible defaults
+      const historyCountSetting = this.runtime.getSetting('research.conversationHistoryCount');
+      const maxCharsSetting = this.runtime.getSetting('research.conversationHistoryMaxChars');
+
+      const historyCount = typeof historyCountSetting === 'number' ? historyCountSetting : 15;
+      const maxChars = typeof maxCharsSetting === 'number' ? maxCharsSetting : 2000;
+
+      const memories = await this.runtime.getMemories({
+        roomId: roomId as `${string}-${string}-${string}-${string}-${string}`,
+        tableName: 'memories',
+        count: historyCount,
+        unique: false,
+      });
+
+      if (!memories || memories.length === 0) {
+        return undefined;
+      }
+
+      const transcript = memories
+        .reverse()
+        .map((mem) => {
+          const isAgent = mem.agentId === this.runtime.agentId;
+          const userName = isAgent ? this.runtime.character.name : mem.content?.userName || 'User';
+          const text = mem.content?.text || '';
+          return `${userName}: ${text}`;
+        })
+        .join('\n');
+
+      // Apply configurable character limit
+      const limited =
+        transcript.length > maxChars ? transcript.slice(0, maxChars) + '...' : transcript;
+
+      logger.debug(
+        `[research] conversation context: ${memories.length} messages, ${limited.length} chars (limit: ${historyCount} messages, ${maxChars} chars)`
+      );
+
+      return limited;
+    } catch (error) {
+      logger.warn('[research] failed to get context:', (error as Error)?.message || String(error));
+      return undefined;
+    }
+  }
+
   async queueRequest(
     question: string,
     trigger: ResearchRequest['trigger'],
@@ -490,6 +623,9 @@ export class ResearchService extends Service {
       return dup;
     }
 
+    // get conversation context
+    const conversationContext = await this.getConversationContext(context?.roomId);
+
     const request: ResearchRequest = {
       id: crypto.randomUUID(),
       topic: this.extractTopic(trimmed),
@@ -501,12 +637,16 @@ export class ResearchService extends Service {
       roomId: context?.roomId,
       entityId: context?.entityId,
       worldId: context?.worldId,
+      conversationContext,
     };
 
     queue.push(request);
     await this.saveQueue(queue);
 
     logger.info(`[research] queued: ${request.topic} (${request.id})`);
+    logger.debug(
+      `[research] question: "${request.question.substring(0, 200)}${request.question.length > 200 ? '...' : ''}"`
+    );
     return request;
   }
 
@@ -527,73 +667,253 @@ export class ResearchService extends Service {
     return 'general';
   }
 
-  /**
-   * Send notification to user when research completes
-   */
+  private startProgressUpdates(req: ResearchRequest): ReturnType<typeof setTimeout>[] | null {
+    if (!req.roomId) {
+      return null;
+    }
+
+    const timers: ReturnType<typeof setTimeout>[] = [];
+
+    // fire and forget - don't await
+    timers.push(
+      setTimeout(() => {
+        this.sendProgressUpdate(req.roomId!, req, 2).catch((e) =>
+          logger.debug('[research] progress update failed:', e?.message || String(e))
+        );
+      }, 120000)
+    );
+
+    timers.push(
+      setTimeout(() => {
+        this.sendProgressUpdate(req.roomId!, req, 5).catch((e) =>
+          logger.debug('[research] progress update failed:', e?.message || String(e))
+        );
+      }, 300000)
+    );
+
+    timers.push(
+      setTimeout(() => {
+        this.sendProgressUpdate(req.roomId!, req, 10).catch((e) =>
+          logger.debug('[research] progress update failed:', e?.message || String(e))
+        );
+      }, 600000)
+    );
+
+    timers.push(
+      setTimeout(() => {
+        this.sendProgressUpdate(req.roomId!, req, 15).catch((e) =>
+          logger.debug('[research] progress update failed:', e?.message || String(e))
+        );
+      }, 900000)
+    );
+
+    return timers;
+  }
+
+  // Direct send via client service (workaround for core bug)
+  private async sendDirectMessage(roomId: string, message: string): Promise<void> {
+    try {
+      const room = await this.runtime.getRoom(
+        roomId as `${string}-${string}-${string}-${string}-${string}`
+      );
+      if (!room) {
+        logger.error(`[research] room not found: ${roomId}`);
+        return;
+      }
+
+      const source = room.source;
+
+      // Get the appropriate service based on source
+      const service = this.runtime.getService<any>(source);
+      if (!service) {
+        logger.error(`[research] ${source} service not found`);
+        return;
+      }
+
+      // Call the service's send method directly
+      if (service.handleSendMessage) {
+        await service.handleSendMessage(
+          this.runtime,
+          {
+            source,
+            roomId: roomId as `${string}-${string}-${string}-${string}-${string}`,
+          },
+          {
+            text: message,
+          }
+        );
+        logger.debug(`[research] sent via ${source} to ${roomId}`);
+      } else {
+        logger.error(`[research] ${source} service doesn't have handleSendMessage method`);
+      }
+    } catch (error) {
+      logger.error(
+        '[research] failed to send message:',
+        (error as Error)?.message || String(error)
+      );
+    }
+  }
+
+  private async sendProgressUpdate(
+    roomId: string,
+    req: ResearchRequest,
+    min: number
+  ): Promise<void> {
+    const messages: Record<number, string> = {
+      2: '🔍 still researching, exploring repos...',
+      5: '📖 deep dive in progress, reading documentation...',
+      10: '🔎 comprehensive analysis, cross-referencing files...',
+      15: '📝 finalizing findings and compiling report...',
+    };
+
+    const msg = messages[min] || `🔍 research in progress (${min} min)...`;
+    await this.sendDirectMessage(roomId, msg);
+  }
+
   private async sendCompletionNotification(req: ResearchRequest): Promise<void> {
     if (!req.roomId || !req.result) {
       logger.debug('[research] skipping notification - no room or result');
       return;
     }
 
-    try {
-      const { answer, sources } = req.result;
+    const { answer, comprehensive, sources } = req.result;
 
-      // Format sources list
-      const sourcesList =
-        sources.length > 0 ? `\n\nSources:\n${sources.map((s) => `- ${s}`).join('\n')}` : '';
+    // Format sources list
+    const sourcesList =
+      sources.length > 0 ? `\n\nSources:\n${sources.map((s) => `- ${s}`).join('\n')}` : '';
 
-      const notificationText = `Research completed for "${req.topic}":\n\n${answer}${sourcesList}`;
+    // If we have a parsed answer, send it. Otherwise send comprehensive findings (truncated if needed)
+    let mainContent: string;
+    let factsNote = '';
 
-      // Store notification in cache for the room
-      const cacheKey = `research_notification:${req.roomId}`;
-      await this.runtime.setCache(cacheKey, {
-        requestId: req.id,
-        topic: req.topic,
-        question: req.question,
-        answer,
-        sources,
-        completedAt: req.result.completedAt,
-        text: notificationText,
-        status: 'completed',
-      });
-
-      logger.info(`[research] notification stored for room ${req.roomId}`);
-    } catch (error) {
-      logger.error('[research] failed to send notification:', (error as Error)?.message || String(error));
+    if (answer && answer !== 'research complete, see findings') {
+      mainContent = answer;
+      // Add note about comprehensive findings being available in facts
+      factsNote = '\n\n💾 Comprehensive findings saved to facts/ and loaded into my memory.';
+    } else {
+      // No parsed answer - send comprehensive findings (first 1500 chars)
+      const maxLength = 1500;
+      if (comprehensive.length > maxLength) {
+        mainContent = comprehensive.slice(0, maxLength) + '\n\n...(truncated)';
+        factsNote = '\n\n💾 Full findings saved to facts/research/ and loaded into my memory.';
+      } else {
+        mainContent = comprehensive;
+        factsNote = '\n\n💾 Findings saved to facts/ and loaded into my memory.';
+      }
     }
+
+    const notificationText = `✅ research complete!\n\n${mainContent}${sourcesList}${factsNote}`;
+
+    await this.sendDirectMessage(req.roomId, notificationText);
   }
 
-  /**
-   * Send notification to user when research fails
-   */
   private async sendFailureNotification(req: ResearchRequest, errorMsg: string): Promise<void> {
     if (!req.roomId) {
-      logger.debug('[research] skipping failure notification - no room');
       return;
     }
 
+    const preview = req.question.length > 80 ? req.question.substring(0, 80) + '...' : req.question;
+
+    // Detect failure type and craft appropriate apologetic message
+    let message: string;
+
+    if (errorMsg.includes('Timeout') || errorMsg.includes('timeout')) {
+      message = `WHOA that was a MARATHON! 🏃‍♂️ Hit the 30-minute timeout - your question sent me down a DEEP rabbit hole!
+
+Let's narrow this down:
+• Got a specific file or component in mind?
+• Which part? (setup/architecture/usage/integration?)
+• Or want me to do a quick grep of the local code instead?
+
+Give me something more focused and I'll CRUSH it! 💪`;
+    } else if (errorMsg.includes('EmptyOutput') || errorMsg.includes('empty')) {
+      message = `UH OH! 😅 Came back empty-handed on "${preview}".
+
+Possibilities:
+• Can't find it in the repos I searched
+• Question might be phrased in a way I didn't understand
+• Could be outside my research scope
+
+Try this:
+• Be more specific - what EXACTLY are you looking for?
+• Different keywords maybe?
+• Or I can grep the local code real quick?`;
+    } else if (errorMsg.includes('ClaudeExit') || errorMsg.includes('exit code')) {
+      message = `OOPS! 💥 Research process hit an error and crashed.
+
+Usually just a hiccup. Want to:
+• Try again? (might just work the second time)
+• Rephrase it more specifically?
+• Or quick local grep instead?`;
+    } else if (errorMsg.includes('QuestionTooShort')) {
+      message = `YO! That question was TOO SHORT for me to figure out what you need! 🤔
+
+Help me out:
+• Add more details - what do you REALLY want to know?
+• Which specific aspect?
+• Throw in some keywords or topics!`;
+    } else if (errorMsg.includes('QuestionTooLong')) {
+      message = `WHOA! 😵 That's a NOVEL not a question! (over 5000 chars!)
+
+Break it down:
+• Split into smaller focused questions?
+• One aspect at a time?
+• TL;DR the main thing you want to know?`;
+    } else {
+      // Generic fallback for unknown errors
+      message = `AH DANG! 😤 Couldn't finish the research on "${preview}".
+
+What now?
+• Rephrase it more specifically?
+• Focus on one particular thing?
+• Or want me to just grep the local code real quick?`;
+    }
+
+    await this.sendDirectMessage(req.roomId, message);
+  }
+
+  private async generateAndSendResponse(req: ResearchRequest): Promise<void> {
+    if (!req.roomId || !req.result) {
+      logger.debug('[research] skipping response generation - no room or result');
+      return;
+    }
+
+    const { comprehensive, answer, sources } = req.result;
+
+    // Use the parsed answer if available, otherwise use comprehensive findings
+    const findings = answer !== 'research complete, see findings' ? answer : comprehensive;
+
+    // Build prompt to generate a natural response in bot's personality
+    const prompt = `You are ${this.runtime.character.name}, an enthusiastic codebase helper bot.
+
+A user asked: "${req.question}"
+
+Research findings:
+${findings}
+
+${sources.length > 0 ? `\nSources found:\n${sources.join('\n')}` : ''}
+
+Based on these research findings, provide a helpful and enthusiastic response to the user's question. Reference specific files and code when relevant. Keep your personality: energetic, thorough, and honest. If the findings don't fully answer the question, acknowledge that.`;
+
     try {
-      const isTimeout = errorMsg.includes('Timeout') || errorMsg.includes('timeout');
-      const errorType = isTimeout ? 'timed out' : 'failed';
-
-      const notificationText = `Research ${errorType} for "${req.topic}": ${errorMsg}`;
-
-      // Store failure notification in cache for the room
-      const cacheKey = `research_notification:${req.roomId}`;
-      await this.runtime.setCache(cacheKey, {
-        requestId: req.id,
-        topic: req.topic,
-        question: req.question,
-        error: errorMsg,
-        errorType,
-        text: notificationText,
-        status: 'failed',
+      const result = await this.runtime.generateText(prompt, {
+        includeCharacter: true,
+        modelType: 'TEXT_LARGE',
       });
 
-      logger.info(`[research] failure notification stored for room ${req.roomId}`);
+      const text = result?.text?.trim();
+
+      if (text) {
+        await this.sendDirectMessage(req.roomId, text);
+      } else {
+        logger.debug('[research] empty response from model');
+      }
     } catch (error) {
-      logger.error('[research] failed to send failure notification:', (error as Error)?.message || String(error));
+      logger.error(
+        '[research] failed to generate response:',
+        (error as Error)?.message || String(error)
+      );
+      // Don't fail the whole process if response generation fails
     }
   }
 }

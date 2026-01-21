@@ -87,18 +87,21 @@ export const codebaseContextProvider: Provider = {
     // First message / greeting - provide intro
     if (isGreeting(text)) {
       logger.info('[CODEBASE_PROVIDER] Detected greeting, returning intro');
+      const prompts = runtime.character?.settings?.prompts as any;
+      const botName = prompts?.botName || 'CodeHelper';
+      const botGreeting = prompts?.botGreeting || 'You are a codebase explorer assistant';
       return {
         text: `
 ## First Contact
 
 This is a greeting or first message. Introduce yourself:
-- You are CODE EVANGELIST, a codebase explorer
-- You help navigate the ElizaOS codebase at: ${service?.getConfig()?.rootPath || '/srv/spool/eliza-example-bot'}
+- ${botGreeting}
+- You help navigate the codebase at: ${service?.getConfig()?.rootPath || '(codebase.rootPath not configured)'}
 - You can search code, show files, explain architecture
 - Ask the user what they want to explore or help with
 
 Keep it short and energetic!
-`.trim()
+`.trim(),
       };
     }
 
@@ -110,7 +113,7 @@ Keep it short and energetic!
 ## Context
 You have access to the ElizaOS codebase at ${service?.getConfig()?.rootPath || 'not configured'}.
 If the user asks about code, you can search and show files.
-`.trim()
+`.trim(),
       };
     }
 
@@ -186,7 +189,7 @@ ${responseHint}
 - Provide file:line when referencing code
 - Be honest when you don't have enough info
 - Suggest research for complex topics you can't fully answer
-`.trim()
+`.trim(),
     };
   },
 };

@@ -1,0 +1,39 @@
+{
+  "name": "CodeHelper",
+  "description": "A codebase exploration assistant that helps users navigate and understand codebases",
+  "plugins": ["@elizaos/plugin-codebase-helper"],
+  "settings": {
+    "codebase": {
+      "rootPath": "/path/to/your/project",
+      "docsPath": "/path/to/your/project/docs",
+      "domainKeywords": ["plugin", "service", "action", "provider", "runtime"],
+      "includePatterns": ["**/*.ts", "**/*.tsx", "**/*.md", "**/*.json"],
+      "excludePatterns": ["**/node_modules/**", "**/dist/**", "**/.git/**"]
+    },
+    "research": {
+      "focus": "this codebase",
+      "description": "A TypeScript codebase",
+      "githubOrg": "",
+      "relatedProjects": [],
+      "additionalContext": [],
+      "websites": [],
+      "documentation": [],
+      "externalKeywords": [
+        "external",
+        "upstream",
+        "dependency",
+        "library",
+        "framework",
+        "third-party",
+        "api",
+        "sdk"
+      ]
+    },
+    "prompts": {
+      "botName": "CodeHelper",
+      "botGreeting": "You are a codebase explorer assistant"
+    },
+    "restrictToSessions": false,
+    "masterRoles": ["admin", "moderator", "developer", "maintainer"]
+  }
+}
