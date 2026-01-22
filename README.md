@@ -1,6 +1,15 @@
 # @elizaos/plugin-codebase-helper
 
-Discord/Telegram bot plugin for ElizaOS that provides session-based codebase assistance with auto-research.
+ElizaOS plugin that turns your bot into a codebase assistant. Searches local
+files, auto-researches knowledge gaps, and builds institutional memory.
+
+## Features
+
+- **Local Search** - Fast grep across files with configurable patterns
+- **Auto-Research** - Claude Code explores repos when answers aren't found
+- **Facts Memory** - Saves discoveries for instant future answers
+- **Session Control** - Optional access control via "I need help" flow
+- **Multi-Platform** - Works with Discord and Telegram
 
 ## How It Works
 
@@ -11,86 +20,95 @@ User Question → Facts Search → Answer or Auto-Research
          Low match (<50%) → Claude Code researches → Saves findings
 ```
 
-## Quick Start
+## Installation
 
 ```bash
-bun install && bun run build
-bun start --character characters/codebase-helper.character.json
+# Add to your ElizaOS project
+bun add @elizaos/plugin-codebase-helper
+
+# Requires Claude Code CLI for research
+npm install -g @anthropic-ai/claude-code
 ```
 
 ## Configuration
 
+Add to your `character.json`:
+
 ```json
 {
+  "plugins": ["@elizaos/plugin-codebase-helper"],
   "settings": {
     "codebase": {
-      "rootPath": "/path/to/your/project"
+      "rootPath": "/path/to/your/project",
+      "includePatterns": ["**/*.ts", "**/*.md", "**/*.json"],
+      "excludePatterns": ["**/node_modules/**", "**/dist/**"]
     },
     "research": {
       "focus": "Your Project",
       "githubOrg": "your-org",
-      "relatedProjects": [{"name": "...", "repos": ["..."]}],
-      "websites": [{"url": "https://...", "description": "..."}],
-      "documentation": [{"url": "https://docs...", "description": "..."}],
-      "externalKeywords": ["keyword1", "keyword2"]
+      "relatedProjects": [
+        {"name": "Main App", "repos": ["app", "sdk"]}
+      ],
+      "websites": [
+        {"url": "https://docs.example.com", "description": "Docs"}
+      ]
     },
-    "prompts": {
-      "botName": "CodeHelper",
-      "botGreeting": "You are a codebase explorer"
-    },
-    "restrictToSessions": true,
-    "masterRoles": ["admin", "moderator"]
+    "restrictToSessions": false
   }
 }
 ```
 
+### Settings Reference
+
 | Setting | Purpose |
 |---------|---------|
-| `codebase.rootPath` | Directory to search/research |
+| `codebase.rootPath` | Directory to search |
+| `codebase.includePatterns` | Glob patterns to include |
+| `codebase.excludePatterns` | Glob patterns to exclude |
 | `research.focus` | Context label for research prompts |
 | `research.githubOrg` | GitHub org for cloning repos |
-| `research.websites` | Authoritative websites for research |
-| `research.documentation` | Official docs URLs |
-| `research.externalKeywords` | Keywords that trigger external research |
-| `restrictToSessions` | Require "I need help" to start |
+| `research.websites` | Authoritative URLs for research |
+| `restrictToSessions` | Require "I need help" to respond |
+
+## Actions
+
+The plugin provides these actions to the agent:
+
+| Action | Trigger | Description |
+|--------|---------|-------------|
+| `SEARCH_CODE` | "where is", "find", "search" | Grep search in rootPath |
+| `READ_FILE` | "show", "read", "display" | Read specific file |
+| `RESEARCH_NEEDED` | Auto when facts <50% | Deep research via Claude Code |
 
 ## Research System
 
-Auto-triggers when knowledge gaps detected (similarity <50%).
+When the bot doesn't know the answer, it spawns Claude Code to research:
 
-**Tools available to Claude Code:**
+**Available tools:**
 - Read, Glob, Grep - local file search
 - WebSearch, WebFetch - online research
-- Bash (git, ls, find, tree, cat, head, tail, curl, wget) - exploration
-- Write (CLAUDE.md only) - institutional knowledge
-
-**Requirements:**
-- `claude` CLI installed and in PATH
-- 30 minute timeout per research
-- Max 100 pending requests
+- Bash (git clone, ls, find) - exploration
+- Write (CLAUDE.md only) - save institutional knowledge
 
 **Environment:**
 ```bash
 CODEBASE_DIR="/srv/data/codebase"  # Persistent git clones
 ```
 
-## Commands
+**Limits:**
+- 30 minute timeout per research
+- Max 100 pending requests
 
-### Session Control
-| Command | Description |
-|---------|-------------|
-| `I need help` | Start self-service session |
-| `help @user` | Admin starts session for user |
-| `resolved` | End session |
-| `ban/unban @user` | Admin ban control |
+## Session Control
 
-### Code Search
-| Command | Description |
-|---------|-------------|
-| `search for X` | Search codebase |
-| `show FILE` | Read file |
-| `show structure` | Directory tree |
-| `search docs for X` | Search documentation |
+When `restrictToSessions: true`:
+
+| Command | Who | Description |
+|---------|-----|-------------|
+| `I need help` | Anyone | Start self-service session |
+| `help @user` | Admin | Start session for user |
+| `resolved` | Anyone | End current session |
+| `ban @user` | Admin | Ban user |
 
 ## Architecture
 
@@ -106,18 +124,8 @@ src/
 │   └── researchNeeded.ts       # RESEARCH_NEEDED
 └── providers/
     ├── codebaseContext.ts      # Capability context
-    ├── sessionGuard.ts         # Response control
     └── knowledgeContext.ts     # Facts injection
 ```
-
-## Monitoring
-
-**Dashboard:** `http://localhost:3000/codebase-helper/dashboard`
-
-**Logs:**
-- `[research]` - research queue activity
-- `[facts]` - facts loading/search
-- `logs/conversations/` - chat logs (JSONL)
 
 ## Troubleshooting
 
@@ -125,7 +133,7 @@ src/
 |-------|-------|
 | Bot not responding | `restrictToSessions` - say "I need help" |
 | Research not triggering | `which claude`, check `codebase.rootPath` |
-| Research timeout | Default 30min, check CODEBASE_DIR writable |
+| Research timeout | 30min default, check CODEBASE_DIR writable |
 | No search results | Check `includePatterns`, `excludePatterns` |
 
 ## License
