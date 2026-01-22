@@ -90,15 +90,18 @@ export const codebaseContextProvider: Provider = {
       const prompts = runtime.character?.settings?.prompts as any;
       const botName = prompts?.botName || 'CodeHelper';
       const botGreeting = prompts?.botGreeting || 'You are a codebase explorer assistant';
+      const research = runtime.character?.settings?.research as any;
+      const specialty = research?.githubOrg || null;
       return {
         text: `
 ## First Contact
 
 This is a greeting or first message. Introduce yourself:
 - ${botGreeting}
-- You help navigate the codebase at: ${service?.getConfig()?.rootPath || '(codebase.rootPath not configured)'}
-- You can search code, show files, explain architecture
-- Ask the user what they want to explore or help with
+- You can research any GitHub repo or codebase on demand
+${specialty ? `- Your specialty is the ${specialty} ecosystem (repos already cloned and indexed)` : ''}
+- You can search code, explain architecture, trace bugs
+- Ask the user what they want to explore
 
 Keep it short and energetic!
 `.trim(),
