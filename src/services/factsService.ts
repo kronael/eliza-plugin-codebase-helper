@@ -15,8 +15,17 @@ const MIN_KEYWORD_LENGTH = 2;
 export interface Fact {
   path: string;
   text: string;
+  date?: string;
+  topic?: string;
+  source?: string;
   embedding?: number[];
   similarity?: number;
+}
+
+interface FactMeta {
+  date?: string;
+  topic?: string;
+  source?: string;
 }
 
 export class FactsService extends Service {
@@ -106,21 +115,22 @@ export class FactsService extends Service {
   /**
    * Recursively extract facts from YAML data structure.
    * Handles arrays, objects with findings, and nested structures.
+   * Captures metadata (date, topic, source) and attaches to facts.
    */
-  private extractFacts(data: unknown, path: string): Fact[] {
+  private extractFacts(data: unknown, path: string, inheritedMeta?: FactMeta): Fact[] {
     const facts: Fact[] = [];
 
     if (Array.isArray(data)) {
       for (const item of data) {
         if (typeof item === 'string') {
-          const fact = this.createFact(path, item);
+          const fact = this.createFact(path, item, inheritedMeta);
           if (fact) facts.push(fact);
         } else if (typeof item === 'object' && item !== null) {
           const obj = item as Record<string, unknown>;
           if (obj.findings && Array.isArray(obj.findings)) {
             for (const finding of obj.findings) {
               if (typeof finding === 'string') {
-                const fact = this.createFact(path, finding);
+                const fact = this.createFact(path, finding, inheritedMeta);
                 if (fact) facts.push(fact);
               }
             }
@@ -128,24 +138,43 @@ export class FactsService extends Service {
         }
       }
     } else if (typeof data === 'object' && data !== null) {
-      for (const [key, value] of Object.entries(data)) {
+      const obj = data as Record<string, unknown>;
+
+      // Capture metadata from this level, inheriting from parent if not present
+      const meta: FactMeta = {
+        date: typeof obj.date === 'string' ? obj.date : inheritedMeta?.date,
+        topic: typeof obj.topic === 'string' ? obj.topic : inheritedMeta?.topic,
+        source: typeof obj.source === 'string' ? obj.source : inheritedMeta?.source,
+      };
+
+      for (const [key, value] of Object.entries(obj)) {
         if (key === 'findings' && Array.isArray(value)) {
           for (const finding of value) {
             if (typeof finding === 'string') {
-              const fact = this.createFact(path, finding);
+              const fact = this.createFact(path, finding, meta);
               if (fact) facts.push(fact);
             }
           }
-        } else if (key === 'topic' || key === 'question' || key === 'researched_at') {
-          // Skip metadata fields
+        } else if (key === 'content' && typeof value === 'string') {
+          // Handle content field explicitly
+          const fact = this.createFact(path, value, meta);
+          if (fact) facts.push(fact);
+        } else if (
+          key === 'topic' ||
+          key === 'question' ||
+          key === 'researched_at' ||
+          key === 'date' ||
+          key === 'source'
+        ) {
+          // Skip metadata fields (already captured above)
           continue;
         } else {
           const subPath = path ? `${path}/${key}` : key;
-          facts.push(...this.extractFacts(value, subPath));
+          facts.push(...this.extractFacts(value, subPath, meta));
         }
       }
     } else if (typeof data === 'string') {
-      const fact = this.createFact(path, data);
+      const fact = this.createFact(path, data, inheritedMeta);
       if (fact) facts.push(fact);
     }
 
@@ -156,7 +185,7 @@ export class FactsService extends Service {
    * Create a fact with validation and text normalization.
    * Returns null if text is too short or invalid.
    */
-  private createFact(path: string, text: string): Fact | null {
+  private createFact(path: string, text: string, meta?: FactMeta): Fact | null {
     const trimmed = text.trim();
     if (trimmed.length < MIN_FACT_LENGTH) {
       return null;
@@ -164,7 +193,31 @@ export class FactsService extends Service {
     // Truncate overly long facts
     const normalized =
       trimmed.length > MAX_FACT_LENGTH ? trimmed.slice(0, MAX_FACT_LENGTH) : trimmed;
-    return { path, text: normalized };
+    return {
+      path,
+      text: normalized,
+      date: meta?.date,
+      topic: meta?.topic,
+      source: meta?.source,
+    };
+  }
+
+  /**
+   * Format a fact as XML-wrapped YAML for LLM consumption.
+   * XML tags provide clear boundaries, YAML content stays readable.
+   */
+  toYaml(fact: Fact): string {
+    const matchAttr =
+      fact.similarity != null ? ` match="${(fact.similarity * 100).toFixed(0)}%"` : '';
+
+    const lines: string[] = [];
+    if (fact.topic) lines.push(`topic: ${fact.topic}`);
+    if (fact.date) lines.push(`date: ${fact.date}`);
+    if (fact.source) lines.push(`source: ${fact.source}`);
+    lines.push('content: |');
+    lines.push(...fact.text.split('\n').map((l) => '  ' + l));
+
+    return `<fact path="${fact.path}"${matchAttr}>\n${lines.join('\n')}\n</fact>`;
   }
 
   // === Search ===

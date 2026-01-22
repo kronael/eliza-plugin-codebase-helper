@@ -10,29 +10,21 @@ const LOW_SIMILARITY = 0.4;
 const MAX_PRIMARY = 3;
 /** Max context facts (related background) */
 const MAX_CONTEXT = 5;
-const MAX_FACT_DISPLAY_LENGTH = 500;
 const MIN_QUERY_LENGTH = 3;
 
 /**
- * Format facts for display in context.
+ * Format facts as XML-wrapped YAML for LLM consumption.
  * Returns empty string if no valid facts.
  */
-function formatFacts(facts: Fact[]): string {
+function formatFactsXml(facts: Fact[], factsService: FactsService): string {
   if (!Array.isArray(facts) || facts.length === 0) {
     return '';
   }
 
   return facts
     .filter((fact) => fact && fact.text && fact.path)
-    .map((fact, i) => {
-      const sim = fact.similarity != null ? ` (${(fact.similarity * 100).toFixed(0)}% match)` : '';
-      const truncatedText =
-        fact.text.length > MAX_FACT_DISPLAY_LENGTH
-          ? fact.text.slice(0, MAX_FACT_DISPLAY_LENGTH) + '...'
-          : fact.text;
-      return `${i + 1}. [${fact.path}] ${truncatedText}${sim}`;
-    })
-    .join('\n');
+    .map((fact) => factsService.toYaml(fact))
+    .join('\n\n');
 }
 
 /**
@@ -121,20 +113,18 @@ The RESEARCH_NEEDED action will auto-trigger to gather information about this to
       let result = '';
 
       if (primary.length > 0) {
-        const formatted = formatFacts(primary);
+        const formatted = formatFactsXml(primary, factsService);
         result += `
 ## Primary Knowledge (${(primary[0].similarity! * 100).toFixed(0)}%+ match)
-These facts directly answer the question:
 
 ${formatted}
 `;
       }
 
       if (context.length > 0) {
-        const formatted = formatFacts(context);
+        const formatted = formatFactsXml(context, factsService);
         result += `
 ## Related Context (${LOW_SIMILARITY * 100}-${HIGH_SIMILARITY * 100}% match)
-Additional background that may be helpful:
 
 ${formatted}
 `;
