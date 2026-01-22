@@ -2,6 +2,11 @@ import type { Provider, IAgentRuntime, Memory, State, ProviderResult } from '@el
 import { logger } from '@elizaos/core';
 import { CodebaseService } from '../services/codebaseService';
 
+// Per-message cache to avoid repeated searches for the same message
+const resultCache = new Map<string, { result: ProviderResult; ts: number }>();
+const CACHE_TTL_MS = 30_000; // 30s
+const CACHE_MAX = 50;
+
 // Check if this is likely a first/greeting message
 function isGreeting(text: string): boolean {
   const greetings = ['hello', 'hi', 'hey', 'helo', 'help', 'start', '/start', 'yo', 'sup'];
@@ -76,7 +81,26 @@ export const codebaseContextProvider: Provider = {
 
   get: async (runtime: IAgentRuntime, message: Memory, state: State): Promise<ProviderResult> => {
     const text = message.content?.text || '';
+    const cacheKey = message.id || text.slice(0, 100);
+
+    // Return cached result for same message
+    const cached = resultCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+      logger.debug('[CODEBASE_PROVIDER] Cache hit');
+      return cached.result;
+    }
+
     logger.info({ text: text.slice(0, 50) }, '[CODEBASE_PROVIDER] Called');
+
+    const cacheAndReturn = (result: ProviderResult): ProviderResult => {
+      // Evict oldest if full
+      if (resultCache.size >= CACHE_MAX) {
+        const oldest = resultCache.keys().next().value;
+        if (oldest) resultCache.delete(oldest);
+      }
+      resultCache.set(cacheKey, { result, ts: Date.now() });
+      return result;
+    };
 
     const service = runtime.getService<CodebaseService>('codebase');
     logger.debug(
@@ -92,7 +116,7 @@ export const codebaseContextProvider: Provider = {
       const botGreeting = prompts?.botGreeting || 'You are a codebase explorer assistant';
       const research = runtime.character?.settings?.research as any;
       const specialty = research?.githubOrg || null;
-      return {
+      return cacheAndReturn({
         text: `
 ## First Contact
 
@@ -105,19 +129,18 @@ ${specialty ? `- Your specialty is the ${specialty} ecosystem (repos already clo
 
 Keep it short and energetic!
 `.trim(),
-      };
+      });
     }
 
     // Not a code question - minimal context
     if (!isCodeQuestion(text)) {
       logger.info('[CODEBASE_PROVIDER] Not a code question, returning minimal context');
-      return {
+      return cacheAndReturn({
         text: `
 ## Context
-You have access to the ElizaOS codebase at ${service?.getConfig()?.rootPath || 'not configured'}.
-If the user asks about code, you can search and show files.
+You have access to cloned repositories. If the user asks about code, you can search and show files.
 `.trim(),
-      };
+      });
     }
 
     logger.info('[CODEBASE_PROVIDER] Code question detected, searching...');
@@ -178,12 +201,9 @@ If the user asks about code, you can search and show files.
 - Suggest: "Want me to dig deeper? Say 'research [topic]' for thorough analysis!"`;
     }
 
-    return {
+    return cacheAndReturn({
       text: `
-## Codebase Context
-
-**Root**: ${service?.getConfig()?.rootPath || 'not configured'}
-**Type**: ElizaOS TypeScript monorepo (core, cli, server, plugins)
+## Codebase Search Results
 ${searchResults || '\nNo specific code matches found.'}
 ${responseHint}
 
@@ -193,6 +213,6 @@ ${responseHint}
 - Be honest when you don't have enough info
 - Suggest research for complex topics you can't fully answer
 `.trim(),
-    };
+    });
   },
 };
