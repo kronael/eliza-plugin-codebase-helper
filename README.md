@@ -27,7 +27,7 @@ User Question → Facts Search → Answer or Auto-Research
 bun add @elizaos/plugin-codebase-helper
 
 # Requires Claude Code CLI for research
-npm install -g @anthropic-ai/claude-code
+bun install -g @anthropic-ai/claude-code
 ```
 
 ## Configuration
