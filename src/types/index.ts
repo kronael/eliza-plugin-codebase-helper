@@ -1,5 +1,5 @@
 /**
- * Type definitions for plugin-codebase-helper
+ * Type definitions for plugin-evangelist
  */
 
 // Re-export research types

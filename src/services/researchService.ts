@@ -846,7 +846,7 @@ What now?
     const findings = answer !== 'research complete, see findings' ? answer : comprehensive;
 
     // Build prompt to generate a natural response in bot's personality
-    const prompt = `You are ${this.runtime.character.name}, an enthusiastic codebase helper bot.
+    const prompt = `You are ${this.runtime.character.name}, an enthusiastic code evangelist.
 
 A user asked: "${req.question}"
 

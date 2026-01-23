@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 
 export const routes: Route[] = [
   {
-    path: '/codebase-helper/stats',
+    path: '/evangelist/stats',
     type: 'GET',
     public: false,
     handler: async (
@@ -25,7 +25,7 @@ export const routes: Route[] = [
     },
   },
   {
-    path: '/codebase-helper/recent',
+    path: '/evangelist/recent',
     type: 'GET',
     public: false,
     handler: async (
@@ -45,7 +45,7 @@ export const routes: Route[] = [
     },
   },
   {
-    path: '/codebase-helper/search',
+    path: '/evangelist/search',
     type: 'GET',
     public: false,
     handler: async (
@@ -65,7 +65,7 @@ export const routes: Route[] = [
     },
   },
   {
-    path: '/codebase-helper/dashboard',
+    path: '/evangelist/dashboard',
     type: 'GET',
     public: true,
     name: 'CodeHelper',

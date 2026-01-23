@@ -48,7 +48,7 @@ const events: PluginEvents = {
     async (payload: MessagePayload) => {
       const { runtime, message, callback } = payload;
       logger.info(
-        { src: 'plugin:codebase-helper', text: message.content?.text?.slice(0, 50) },
+        { src: 'plugin:evangelist', text: message.content?.text?.slice(0, 50) },
         'MESSAGE_RECEIVED'
       );
 
@@ -62,7 +62,7 @@ const events: PluginEvents = {
   [EventType.VOICE_MESSAGE_RECEIVED]: [
     async (payload: MessagePayload) => {
       const { runtime, message, callback } = payload;
-      logger.info({ src: 'plugin:codebase-helper' }, 'VOICE_MESSAGE_RECEIVED');
+      logger.info({ src: 'plugin:evangelist' }, 'VOICE_MESSAGE_RECEIVED');
 
       try {
         await runtime.messageService?.handleMessage(runtime, message, callback);
@@ -73,9 +73,9 @@ const events: PluginEvents = {
   ],
 };
 
-export const codebaseHelperPlugin: Plugin = {
-  name: 'plugin-codebase-helper',
-  description: 'Discord codebase assistant with session-based help',
+export const evangelistPlugin: Plugin = {
+  name: 'plugin-evangelist',
+  description: 'AI code evangelist with deep research and knowledge building',
 
   actions: [
     startHelpAction,
@@ -128,7 +128,7 @@ export const codebaseHelperPlugin: Plugin = {
   routes,
 };
 
-export default codebaseHelperPlugin;
+export default evangelistPlugin;
 
 export * from './services/codebaseService';
 export * from './services/conversationLogger';

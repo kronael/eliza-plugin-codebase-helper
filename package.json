@@ -1,7 +1,7 @@
 {
-  "name": "@elizaos/plugin-codebase-helper",
-  "version": "0.1.0",
-  "description": "Intelligent codebase helper with automated research and knowledge building using Claude Code",
+  "name": "@elizaos/plugin-evangelist",
+  "version": "0.2.0",
+  "description": "AI code evangelist with deep research sessions and institutional knowledge building",
   "author": "Ondrej Vostal <ondrej@vostal.net>",
   "license": "MIT",
   "type": "module",
