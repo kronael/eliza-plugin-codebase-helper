@@ -1,5 +1,7 @@
 import type { Evaluator, IAgentRuntime, Memory, State } from '@elizaos/core';
+import { logger as coreLogger } from '@elizaos/core';
 import { ConversationLoggerService } from '../services/conversationLogger';
+import { FeedbackService } from '../services/feedbackService';
 
 export const conversationTrackerEvaluator: Evaluator = {
   name: 'conversationTracker',
@@ -12,8 +14,8 @@ export const conversationTrackerEvaluator: Evaluator = {
   },
 
   handler: async (runtime: IAgentRuntime, message: Memory, state?: State): Promise<void> => {
-    const logger = runtime.getService<ConversationLoggerService>('conversation_logger');
-    if (!logger) return;
+    const convLogger = runtime.getService<ConversationLoggerService>('conversation_logger');
+    if (!convLogger) return;
 
     // Extract info from state/message
     const query = message.content?.text || '';
@@ -23,13 +25,13 @@ export const conversationTrackerEvaluator: Evaluator = {
     const startTime = state?.actionStartTime as number;
     const duration = startTime ? Date.now() - startTime : undefined;
 
-    await logger.log({
+    const entryId = await convLogger.log({
       userId: message.entityId || 'unknown',
       userName: (message.content as Record<string, unknown>)?.userName as string,
       channel: message.roomId,
       query,
       action,
-      response: response.slice(0, 500), // Truncate long responses
+      response: response.slice(0, 500),
       success,
       duration,
       metadata: {
@@ -37,6 +39,18 @@ export const conversationTrackerEvaluator: Evaluator = {
         agentId: message.agentId,
       },
     });
+
+    // Send reaction buttons for substantive Telegram responses
+    const source = (message.content as any)?.source || '';
+    const feedbackService = runtime.getService<FeedbackService>('feedback');
+    if (feedbackService?.shouldSendButtons(action, response, source)) {
+      const chatId = (message.metadata as any)?.fromId;
+      if (chatId) {
+        feedbackService.sendButtons(Number(chatId), entryId).catch((e) => {
+          coreLogger.debug({ error: e }, '[conversationTracker] button send failed');
+        });
+      }
+    }
   },
 
   examples: [],

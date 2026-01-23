@@ -56,7 +56,7 @@ export class ConversationLoggerService extends Service {
     return join(this.logPath, `conversations-${date}.jsonl`);
   }
 
-  async log(entry: Omit<ConversationEntry, 'id' | 'timestamp'>): Promise<void> {
+  async log(entry: Omit<ConversationEntry, 'id' | 'timestamp'>): Promise<string> {
     const fullEntry: ConversationEntry = {
       id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
@@ -76,6 +76,8 @@ export class ConversationLoggerService extends Service {
     } catch (e) {
       logger.error('Failed to write conversation log', e instanceof Error ? e.message : String(e));
     }
+
+    return fullEntry.id;
   }
 
   async getRecent(limit = 50): Promise<ConversationEntry[]> {
@@ -137,6 +139,37 @@ export class ConversationLoggerService extends Service {
           e.userName?.toLowerCase().includes(q)
       )
       .slice(-50);
+  }
+
+  async getById(id: string): Promise<ConversationEntry | undefined> {
+    return this.conversations.find((e) => e.id === id);
+  }
+
+  async logFeedback(
+    entryId: string, reaction: string, userId: string
+  ): Promise<void> {
+    await this.log({
+      userId,
+      query: '',
+      action: 'FEEDBACK',
+      response: '',
+      success: true,
+      metadata: { originalEntryId: entryId, reaction, feedbackUserId: userId },
+    });
+  }
+
+  async getReactionCounts(): Promise<Record<string, Record<string, number>>> {
+    const counts: Record<string, Record<string, number>> = {};
+    for (const entry of this.conversations) {
+      if (entry.action !== 'FEEDBACK') continue;
+      const meta = entry.metadata as any;
+      if (!meta?.originalEntryId || !meta?.reaction) continue;
+      const id = meta.originalEntryId as string;
+      if (!counts[id]) counts[id] = {};
+      const r = meta.reaction as string;
+      counts[id][r] = (counts[id][r] || 0) + 1;
+    }
+    return counts;
   }
 
   private flush(): void {

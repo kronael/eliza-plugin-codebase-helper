@@ -223,7 +223,6 @@ export class ResearchService extends Service {
 
           logger.info(`[research] completed: ${req.topic}`);
 
-          await this.sendCompletionNotification(req);
           await this.generateAndSendResponse(req);
         } catch (error) {
           const msg = (error as Error)?.message || String(error);
@@ -768,43 +767,6 @@ export class ResearchService extends Service {
 
     const msg = messages[min] || `🔍 research in progress (${min} min)...`;
     await this.sendDirectMessage(roomId, msg);
-  }
-
-  private async sendCompletionNotification(req: ResearchRequest): Promise<void> {
-    if (!req.roomId || !req.result) {
-      logger.debug('[research] skipping notification - no room or result');
-      return;
-    }
-
-    const { answer, comprehensive, sources } = req.result;
-
-    // Format sources list
-    const sourcesList =
-      sources.length > 0 ? `\n\nSources:\n${sources.map((s) => `- ${s}`).join('\n')}` : '';
-
-    // If we have a parsed answer, send it. Otherwise send comprehensive findings (truncated if needed)
-    let mainContent: string;
-    let factsNote = '';
-
-    if (answer && answer !== 'research complete, see findings') {
-      mainContent = answer;
-      // Add note about comprehensive findings being available in facts
-      factsNote = '\n\n💾 Comprehensive findings saved to facts/ and loaded into my memory.';
-    } else {
-      // No parsed answer - send comprehensive findings (first 1500 chars)
-      const maxLength = 1500;
-      if (comprehensive.length > maxLength) {
-        mainContent = comprehensive.slice(0, maxLength) + '\n\n...(truncated)';
-        factsNote = '\n\n💾 Full findings saved to facts/research/ and loaded into my memory.';
-      } else {
-        mainContent = comprehensive;
-        factsNote = '\n\n💾 Findings saved to facts/ and loaded into my memory.';
-      }
-    }
-
-    const notificationText = `✅ research complete!\n\n${mainContent}${sourcesList}${factsNote}`;
-
-    await this.sendDirectMessage(req.roomId, notificationText);
   }
 
   private async sendFailureNotification(req: ResearchRequest, errorMsg: string): Promise<void> {

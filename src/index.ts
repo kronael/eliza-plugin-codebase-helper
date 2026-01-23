@@ -7,6 +7,7 @@ import { HelpSessionManager } from './services/helpSessionManager';
 import { ResearchService } from './services/researchService';
 import { KnowledgeDiscoveryService } from './services/knowledgeDiscoveryService';
 import { FactsService } from './services/factsService';
+import { FeedbackService } from './services/feedbackService';
 
 import { searchCodeAction } from './actions/searchCode';
 import { readFileAction } from './actions/readFile';
@@ -37,7 +38,6 @@ import { unbanUserAction } from './actions/helpSession';
 import { codebaseContextProvider } from './providers/codebaseContext';
 import { sessionGuardProvider } from './providers/sessionGuard';
 import { knowledgeContextProvider } from './providers/knowledgeContext';
-import { researchNotificationContextProvider } from './providers/researchNotificationContext';
 
 import { conversationTrackerEvaluator } from './evaluators/conversationTracker';
 
@@ -112,11 +112,11 @@ export const codebaseHelperPlugin: Plugin = {
     FactsService,
     ResearchService,
     KnowledgeDiscoveryService,
+    FeedbackService,
   ],
 
   providers: [
     sessionGuardProvider,
-    researchNotificationContextProvider,
     knowledgeContextProvider,
     codebaseContextProvider,
   ],
@@ -136,6 +136,7 @@ export * from './services/helpSessionManager';
 export * from './services/researchService';
 export * from './services/knowledgeDiscoveryService';
 export * from './services/factsService';
+export * from './services/feedbackService';
 export * from './actions/searchCode';
 export * from './actions/readFile';
 export * from './actions/showStructure';
@@ -147,7 +148,6 @@ export * from './actions/helpSession';
 export * from './providers/codebaseContext';
 export * from './providers/sessionGuard';
 export * from './providers/knowledgeContext';
-export * from './providers/researchNotificationContext';
 export * from './evaluators/conversationTracker';
 export * from './actions/researchNeeded';
 export * from './types';
