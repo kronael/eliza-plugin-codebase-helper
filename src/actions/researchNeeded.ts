@@ -329,6 +329,15 @@ export const researchNeededAction: Action = {
       }
     }
 
+    // Inform user what's being researched (especially after resolution)
+    const originalText = message.content?.text?.trim() || '';
+    if (question !== originalText && callback) {
+      await callback({
+        text: `🔍 Researching: *${question.slice(0, 120)}*`,
+        action: 'RESEARCH_NEEDED',
+      });
+    }
+
     logger.info(`[research] validated question: "${question.slice(0, 100)}"`);
 
     // Check if clarification needed

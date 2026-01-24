@@ -4,6 +4,7 @@ import type { ResearchRequest, ResearchResult } from '../types/research';
 import { FactsService } from './factsService';
 
 const POLL_INTERVAL = 5000;
+const REFRESH_INTERVAL = 6 * 60 * 60 * 1000; // 6 hours
 const TIMEOUT = 1800000; // 30 min
 const MAX_QUESTION = 5000;
 const MAX_QUEUE = 100;
@@ -118,6 +119,7 @@ export class ResearchService extends Service {
   capabilityDescription = 'Process research requests using Claude Code';
 
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private refreshTimer: ReturnType<typeof setInterval> | null = null;
   private processing = false;
   private codebaseRoot: string = process.cwd();
   private codebaseDir: string = process.env.CODEBASE_DIR || '/tmp/codebase';
@@ -153,6 +155,20 @@ export class ResearchService extends Service {
       logger.error('[research] initial queue error:', e?.message || String(e));
     });
 
+    // Periodic repo refresh (git pull all cloned repos)
+    service.refreshTimer = setInterval(() => {
+      service.refreshRepos().catch((e) => {
+        logger.error('[research] refresh error:', e?.message || String(e));
+      });
+    }, REFRESH_INTERVAL);
+
+    // Initial refresh on startup (delayed 60s to not block boot)
+    setTimeout(() => {
+      service.refreshRepos().catch((e) => {
+        logger.error('[research] initial refresh error:', e?.message || String(e));
+      });
+    }, 60_000);
+
     logger.info(`[research] service started, polling every ${POLL_INTERVAL / 1000}s`);
     return service;
   }
@@ -162,7 +178,64 @@ export class ResearchService extends Service {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+    if (this.refreshTimer) {
+      clearInterval(this.refreshTimer);
+      this.refreshTimer = null;
+    }
     logger.info('[research] service stopped');
+  }
+
+  private async refreshRepos(): Promise<void> {
+    const { readdirSync, statSync, existsSync } = await import('fs');
+    if (!existsSync(this.codebaseDir)) return;
+
+    const entries = readdirSync(this.codebaseDir);
+    let pulled = 0;
+
+    for (const entry of entries) {
+      const dir = `${this.codebaseDir}/${entry}`;
+      try {
+        if (!statSync(dir).isDirectory()) continue;
+        if (!existsSync(`${dir}/.git`)) continue;
+      } catch { continue; }
+
+      try {
+        // Full reset: clean, fetch, checkout default branch
+        const run = async (args: string[]) => {
+          const p = Bun.spawn(['git', ...args], {
+            cwd: dir, stdout: 'pipe', stderr: 'pipe',
+          });
+          return p.exited;
+        };
+
+        await run(['clean', '-fdx']);
+        await run(['checkout', '.']);
+        const fetchCode = await run(['fetch', '--prune', '-q']);
+        if (fetchCode !== 0) {
+          logger.debug(`[research] fetch failed for ${entry}`);
+          continue;
+        }
+
+        // Detect default branch (origin/HEAD or main/master)
+        const branchProc = Bun.spawn(
+          ['git', 'symbolic-ref', 'refs/remotes/origin/HEAD'],
+          { cwd: dir, stdout: 'pipe', stderr: 'pipe' }
+        );
+        let branch = (await new Response(branchProc.stdout).text()).trim()
+          .replace('refs/remotes/origin/', '');
+        if (!branch) branch = 'main';
+
+        await run(['checkout', branch]);
+        await run(['reset', '--hard', `origin/${branch}`]);
+        pulled++;
+      } catch (e) {
+        logger.debug(`[research] refresh ${entry}: ${(e as Error)?.message}`);
+      }
+    }
+
+    if (pulled > 0) {
+      logger.info(`[research] refreshed ${pulled} repos`);
+    }
   }
 
   async processQueue(): Promise<void> {
