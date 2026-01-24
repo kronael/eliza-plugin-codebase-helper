@@ -16,7 +16,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/kronael/eliza-plugin-codebase-helper"
+    "url": "https://github.com/kronael/eliza-plugin-evangelist"
   },
   "publishConfig": {
     "access": "public"

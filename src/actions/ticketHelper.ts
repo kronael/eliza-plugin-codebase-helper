@@ -6,7 +6,6 @@ import type {
   Memory,
   State,
 } from '@elizaos/core';
-import { CodebaseService } from '../services/codebaseService';
 
 export const greetTicketAction: Action = {
   name: 'GREET_TICKET',

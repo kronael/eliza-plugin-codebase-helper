@@ -1,5 +1,5 @@
 import { Service, type IAgentRuntime, logger } from '@elizaos/core';
-import { readFileSync, existsSync, readdirSync, statSync } from 'fs';
+import { readFileSync, existsSync, readdirSync, statSync, openSync, readSync, closeSync } from 'fs';
 import { join, relative } from 'path';
 import type { SearchResult, FileInfo, CodebaseConfig } from '../types';
 
@@ -75,18 +75,21 @@ export class CodebaseService extends Service {
    */
   private isBinaryFile(filePath: string): boolean {
     try {
-      const buffer = readFileSync(filePath);
-      const chunk = buffer.slice(0, 8000);
+      const fd = openSync(filePath, 'r');
+      const chunk = Buffer.alloc(8000);
+      const bytesRead = readSync(fd, chunk, 0, 8000, 0);
+      closeSync(fd);
+      const data = chunk.slice(0, bytesRead);
 
       // Check for null bytes (common in binary files)
-      for (let i = 0; i < chunk.length; i++) {
-        if (chunk[i] === 0) return true;
+      for (let i = 0; i < data.length; i++) {
+        if (data[i] === 0) return true;
       }
 
       // Check for high ratio of non-printable characters
       let nonPrintable = 0;
-      for (let i = 0; i < chunk.length; i++) {
-        const byte = chunk[i];
+      for (let i = 0; i < data.length; i++) {
+        const byte = data[i];
         // Not printable ASCII and not common control chars (tab, newline, carriage return)
         if ((byte < 32 || byte > 126) && byte !== 9 && byte !== 10 && byte !== 13) {
           nonPrintable++;
@@ -94,7 +97,7 @@ export class CodebaseService extends Service {
       }
 
       // If >30% non-printable, likely binary
-      return nonPrintable / chunk.length > 0.3;
+      return data.length > 0 && nonPrintable / data.length > 0.3;
     } catch {
       return true; // Assume binary if can't read
     }

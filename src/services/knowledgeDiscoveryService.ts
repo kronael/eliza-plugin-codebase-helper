@@ -1,7 +1,5 @@
-import { Service } from '@elizaos/core';
-import type { IAgentRuntime } from '@elizaos/core';
-import type { UUID } from '@elizaos/core';
-import { logger } from '@elizaos/core';
+import { Service, logger } from '@elizaos/core';
+import type { IAgentRuntime, UUID } from '@elizaos/core';
 
 const TIMEOUT = 300000; // 5 min
 const DEFAULT_WORLD_ID = '00000000-0000-0000-0000-000000000000' as UUID;

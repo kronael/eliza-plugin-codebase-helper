@@ -1,4 +1,5 @@
-import { Service, IAgentRuntime, ModelType, logger } from '@elizaos/core';
+import { Service, ModelType, logger } from '@elizaos/core';
+import type { IAgentRuntime } from '@elizaos/core';
 import { readdir, readFile, writeFile, mkdir } from 'fs/promises';
 import { join, extname } from 'path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
