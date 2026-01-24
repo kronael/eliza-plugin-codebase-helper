@@ -115,6 +115,16 @@ ${contextSection}
 # Time constraint
 
 You have 10 minutes. Prioritize: check existing clones first, only clone if needed, answer quickly.
+If you cannot find the answer, keep it short - don't over-explain failure.
+
+# Git history
+
+Repos in {{CODEBASE_DIR}} are kept up-to-date. Use git commands freely:
+- \`git log --oneline -20\` for recent commits
+- \`git log --since="1 week ago" --oneline\` for time-based history
+- \`git diff HEAD~5\` for recent changes
+- \`git show <hash>\` for specific commits
+- \`git log --all --grep="keyword"\` for searching commit messages
 
 ${OUTPUT_FORMAT}`;
 }
@@ -835,60 +845,25 @@ export class ResearchService extends Service {
 
     const preview = req.question.length > 80 ? req.question.substring(0, 80) + '...' : req.question;
 
-    // Detect failure type and craft appropriate apologetic message
-    let message: string;
+    // Get admin tags from character settings
+    const settings = this.runtime.character?.settings as Record<string, unknown>;
+    const masterUsers = (settings?.masterUsers as string[]) || [];
+    const adminTags = masterUsers.map(u => `@${u}`).join(' ');
 
+    let reason: string;
     if (errorMsg.includes('Timeout') || errorMsg.includes('timeout')) {
-      message = `WHOA that was a MARATHON! 🏃‍♂️ Hit the 10-minute timeout - your question sent me down a DEEP rabbit hole!
-
-Let's narrow this down:
-• Got a specific file or component in mind?
-• Which part? (setup/architecture/usage/integration?)
-• Or want me to do a quick grep of the local code instead?
-
-Give me something more focused and I'll CRUSH it! 💪`;
+      reason = 'hit 10min timeout';
     } else if (errorMsg.includes('EmptyOutput') || errorMsg.includes('empty')) {
-      message = `UH OH! 😅 Came back empty-handed on "${preview}".
-
-Possibilities:
-• Can't find it in the repos I searched
-• Question might be phrased in a way I didn't understand
-• Could be outside my research scope
-
-Try this:
-• Be more specific - what EXACTLY are you looking for?
-• Different keywords maybe?
-• Or I can grep the local code real quick?`;
+      reason = 'came back empty';
     } else if (errorMsg.includes('ClaudeExit') || errorMsg.includes('exit code')) {
-      message = `OOPS! 💥 Research process hit an error and crashed.
-
-Usually just a hiccup. Want to:
-• Try again? (might just work the second time)
-• Rephrase it more specifically?
-• Or quick local grep instead?`;
-    } else if (errorMsg.includes('QuestionTooShort')) {
-      message = `YO! That question was TOO SHORT for me to figure out what you need! 🤔
-
-Help me out:
-• Add more details - what do you REALLY want to know?
-• Which specific aspect?
-• Throw in some keywords or topics!`;
-    } else if (errorMsg.includes('QuestionTooLong')) {
-      message = `WHOA! 😵 That's a NOVEL not a question! (over 5000 chars!)
-
-Break it down:
-• Split into smaller focused questions?
-• One aspect at a time?
-• TL;DR the main thing you want to know?`;
+      reason = 'process crashed';
     } else {
-      // Generic fallback for unknown errors
-      message = `AH DANG! 😤 Couldn't finish the research on "${preview}".
-
-What now?
-• Rephrase it more specifically?
-• Focus on one particular thing?
-• Or want me to just grep the local code real quick?`;
+      reason = 'failed';
     }
+
+    const message = adminTags
+      ? `❌ Research ${reason} on "${preview}"\n\n${adminTags} ^`
+      : `❌ Research ${reason} on "${preview}" — try rephrasing?`;
 
     await this.sendDirectMessage(req.roomId, message);
   }
