@@ -15,7 +15,10 @@ export class ConversationLoggerService extends Service {
 
   constructor(runtime?: IAgentRuntime) {
     super(runtime);
-    this.logPath = join(process.cwd(), 'logs', 'conversations');
+    const dataDir = process.env.DATADIR
+      || process.env.PGLITE_DATA_DIR?.replace('/database', '')
+      || process.cwd();
+    this.logPath = join(dataDir, 'logs', 'conversations');
   }
 
   static async start(runtime: IAgentRuntime): Promise<Service> {
@@ -34,7 +37,6 @@ export class ConversationLoggerService extends Service {
   }
 
   async stop(): Promise<void> {
-    this.flush();
     logger.info('ConversationLogger stopped');
   }
 
@@ -45,7 +47,7 @@ export class ConversationLoggerService extends Service {
         const content = readFileSync(todayFile, 'utf-8');
         const lines = content.trim().split('\n').filter(Boolean);
         this.conversations = lines.slice(-this.maxInMemory).map((l) => JSON.parse(l));
-      } catch (e) {
+      } catch {
         logger.warn('Could not load recent conversations');
       }
     }
@@ -172,7 +174,4 @@ export class ConversationLoggerService extends Service {
     return counts;
   }
 
-  private flush(): void {
-    // Already writing to file on each log, nothing to flush
-  }
 }

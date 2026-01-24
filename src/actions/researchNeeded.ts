@@ -18,8 +18,13 @@ const MIN_QUESTION_LENGTH = 3;
 const MAX_QUESTION_LENGTH = 5000;
 const MIN_MESSAGE_LENGTH = 10;
 const HIGH_SIMILARITY_THRESHOLD = 0.7;
-const RESEARCH_START_MESSAGE =
-  "OH SNAP! 🔥 Time to go DEEP - cloning repos, hitting the docs, doing REAL detective work. This is gonna take a few minutes but I'll come back with the GOODS! 🚀";
+
+const SHORT_AFFIRMATIVE =
+  /^(yes|yeah|yep|sure|go|do it|please|ok|let'?s go|go ahead|absolutely|definitely)[\s!.]*$/i;
+
+// Dedup cache: validate() fires 7+ times per message cycle
+const validateCache = new Map<string, { result: boolean; ts: number }>();
+const VALIDATE_CACHE_TTL = 30_000;
 
 /**
  * Validate and sanitize question text
@@ -145,6 +150,13 @@ export const researchNeededAction: Action = {
       return false;
     }
 
+    // Dedup: validate() fires multiple times per message cycle
+    const cacheKey = text.slice(0, 100);
+    const cached = validateCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < VALIDATE_CACHE_TTL) {
+      return cached.result;
+    }
+
     const lowerText = text.toLowerCase().trim();
 
     // Skip greetings and common non-questions
@@ -160,6 +172,7 @@ export const researchNeededAction: Action = {
       'okay',
     ];
     if (skipPatterns.some((p) => lowerText === p)) {
+      validateCache.set(cacheKey, { result: false, ts: Date.now() });
       return false;
     }
 
@@ -188,12 +201,14 @@ export const researchNeededAction: Action = {
           if (results.length === 0) {
             // External topic + not in local code = FORCE RESEARCH
             logger.info('[research] external topic detected, forcing research');
+            validateCache.set(cacheKey, { result: true, ts: Date.now() });
             return true;
           }
         } catch (error) {
           // Search failed - assume external and trigger research
           const msg = error instanceof Error ? error.message : String(error);
           logger.warn(`[research] codebase search failed during validation: ${msg}`);
+          validateCache.set(cacheKey, { result: true, ts: Date.now() });
           return true;
         }
       }
@@ -215,6 +230,7 @@ export const researchNeededAction: Action = {
     for (const trigger of strongTriggers) {
       if (lowerText.includes(trigger)) {
         logger.debug(`[research] strong trigger matched: ${trigger}`);
+        validateCache.set(cacheKey, { result: true, ts: Date.now() });
         return true;
       }
     }
@@ -222,15 +238,15 @@ export const researchNeededAction: Action = {
     // Check if we have relevant facts - auto-trigger if knowledge gap
     const factsService = runtime.getService<FactsService>('facts');
     if (!factsService) {
-      // No facts service = definitely need research
       logger.debug('[research] facts service not available, triggering research');
+      validateCache.set(cacheKey, { result: true, ts: Date.now() });
       return true;
     }
 
     const factCount = factsService.getFactCount();
     if (factCount === 0) {
-      // No facts loaded at all
       logger.debug('[research] no facts loaded, triggering research');
+      validateCache.set(cacheKey, { result: true, ts: Date.now() });
       return true;
     }
 
@@ -246,15 +262,17 @@ export const researchNeededAction: Action = {
         logger.debug(
           `[research] knowledge gap detected (top similarity: ${(topSim * 100).toFixed(0)}%)`
         );
+        validateCache.set(cacheKey, { result: true, ts: Date.now() });
         return true;
       }
 
       // Have good facts - let LLM answer from knowledge
+      validateCache.set(cacheKey, { result: false, ts: Date.now() });
       return false;
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       logger.warn(`[research] search failed during validation: ${msg}`);
-      // On search failure, trigger research to be safe
+      validateCache.set(cacheKey, { result: true, ts: Date.now() });
       return true;
     }
   },
@@ -280,7 +298,37 @@ export const researchNeededAction: Action = {
       };
     }
 
-    const question = validation.question;
+    let question = validation.question;
+
+    // Resolve short affirmatives ("yes", "sure", etc.) to actual question
+    if (question.length < 20 && SHORT_AFFIRMATIVE.test(question)) {
+      const memories = await runtime.getMemories({
+        roomId: message.roomId,
+        tableName: 'memories',
+        count: 5,
+        unique: false,
+      });
+
+      const botMessages = memories
+        .filter(m => m.agentId === runtime.agentId)
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+      if (botMessages.length > 0) {
+        const lastBotText = botMessages[0]?.content?.text || '';
+        const resolved = await runtime.generateText(
+          `The user said "${question}" in response to this bot message:\n\n"${lastBotText.slice(0, 500)}"\n\nWhat specific question should be researched? Extract it as a single focused research question. Output ONLY the question, nothing else.`,
+          { modelType: 'TEXT_SMALL' }
+        );
+        const resolvedText = resolved?.text?.trim();
+        if (resolvedText && resolvedText.length > 10) {
+          question = resolvedText;
+          logger.info(
+            `[research] resolved short answer to: "${question.slice(0, 80)}"`
+          );
+        }
+      }
+    }
+
     logger.info(`[research] validated question: "${question.slice(0, 100)}"`);
 
     // Check if clarification needed

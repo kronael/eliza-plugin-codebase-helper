@@ -1,11 +1,9 @@
-import { Service } from '@elizaos/core';
+import { Service, logger } from '@elizaos/core';
 import type { IAgentRuntime } from '@elizaos/core';
-import { logger } from '@elizaos/core';
-import type { ResearchRequest } from '../types/research';
-import type { ResearchResult } from '../types/research';
+import type { ResearchRequest, ResearchResult } from '../types/research';
 import { FactsService } from './factsService';
 
-const POLL_INTERVAL = 1000;
+const POLL_INTERVAL = 5000;
 const TIMEOUT = 1800000; // 30 min
 const MAX_QUESTION = 5000;
 const MAX_QUEUE = 100;
@@ -659,9 +657,9 @@ export class ResearchService extends Service {
     if (text.includes('evaluator')) return 'evaluators';
     if (text.includes('runtime')) return 'runtime';
     if (text.includes('database') || text.includes('memory')) return 'database';
-    if (text.includes('config') || text.includes('setting')) return 'config';
+    if (text.includes('config') || text.includes('setting')) return 'configuration';
     if (text.includes('test')) return 'testing';
-    if (text.includes('build') || text.includes('deploy')) return 'deploy';
+    if (text.includes('build') || text.includes('deploy')) return 'deployment';
 
     return 'general';
   }
@@ -672,39 +670,22 @@ export class ResearchService extends Service {
     }
 
     const timers: ReturnType<typeof setTimeout>[] = [];
+    const intervals = [
+      { ms: 120000, min: 2 },
+      { ms: 300000, min: 5 },
+      { ms: 600000, min: 10 },
+      { ms: 900000, min: 15 },
+    ];
 
-    // fire and forget - don't await
-    timers.push(
-      setTimeout(() => {
-        this.sendProgressUpdate(req.roomId!, req, 2).catch((e) =>
-          logger.debug('[research] progress update failed:', e?.message || String(e))
-        );
-      }, 120000)
-    );
-
-    timers.push(
-      setTimeout(() => {
-        this.sendProgressUpdate(req.roomId!, req, 5).catch((e) =>
-          logger.debug('[research] progress update failed:', e?.message || String(e))
-        );
-      }, 300000)
-    );
-
-    timers.push(
-      setTimeout(() => {
-        this.sendProgressUpdate(req.roomId!, req, 10).catch((e) =>
-          logger.debug('[research] progress update failed:', e?.message || String(e))
-        );
-      }, 600000)
-    );
-
-    timers.push(
-      setTimeout(() => {
-        this.sendProgressUpdate(req.roomId!, req, 15).catch((e) =>
-          logger.debug('[research] progress update failed:', e?.message || String(e))
-        );
-      }, 900000)
-    );
+    for (const { ms, min } of intervals) {
+      timers.push(
+        setTimeout(() => {
+          this.sendProgressUpdate(req.roomId!, min).catch((e) =>
+            logger.debug('[research] progress update failed:', e?.message || String(e))
+          );
+        }, ms)
+      );
+    }
 
     return timers;
   }
@@ -755,7 +736,6 @@ export class ResearchService extends Service {
 
   private async sendProgressUpdate(
     roomId: string,
-    req: ResearchRequest,
     min: number
   ): Promise<void> {
     const messages: Record<number, string> = {
@@ -863,7 +843,14 @@ Based on these research findings, provide a helpful and enthusiastic response to
         modelType: 'TEXT_LARGE',
       });
 
-      const text = result?.text?.trim();
+      let text = result?.text?.trim();
+      if (text) {
+        // Strip <response> XML wrapper if present
+        text = text
+          .replace(/^\s*<response>\s*/i, '')
+          .replace(/\s*<\/response>\s*$/i, '')
+          .trim();
+      }
 
       if (text) {
         await this.sendDirectMessage(req.roomId, text);
