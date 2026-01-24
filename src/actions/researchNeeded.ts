@@ -11,9 +11,6 @@ import { ResearchService } from '../services/researchService';
 import { FactsService } from '../services/factsService';
 import { CodebaseService } from '../services/codebaseService';
 
-// Re-export for backwards compatibility
-export { queueResearch } from '../utils/research_utils';
-
 const MIN_QUESTION_LENGTH = 3;
 const MAX_QUESTION_LENGTH = 5000;
 const MIN_MESSAGE_LENGTH = 10;

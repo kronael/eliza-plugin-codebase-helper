@@ -18,10 +18,10 @@
 - FeedbackService only works with Telegram (registers on telegraf bot)
 - npm/bun intentionally removed from allowed Claude Code tools (RCE risk)
 - Write only allowed to `*/CLAUDE.md` for institutional knowledge
-- Research timeout is 30min (TIMEOUT constant)
+- Research timeout is 10min (TIMEOUT constant)
 - HelpSessionManager serviceType is `help_session_manager`
 - Routes use `/evangelist/` prefix
-- POLL_INTERVAL is 1s - uses `processing` flag to prevent overlap
+- POLL_INTERVAL is 5s - uses `processing` flag to prevent overlap
 - Admin cache for Telegram is per-chat, TTL 60s
 
 ## Build

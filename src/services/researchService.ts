@@ -1,6 +1,7 @@
 import { Service, logger } from '@elizaos/core';
 import type { IAgentRuntime } from '@elizaos/core';
 import type { ResearchRequest, ResearchResult } from '../types/research';
+import { extractTopic } from '../utils/research_utils';
 import { FactsService } from './factsService';
 
 const POLL_INTERVAL = 5000;
@@ -712,7 +713,7 @@ export class ResearchService extends Service {
 
     const request: ResearchRequest = {
       id: crypto.randomUUID(),
-      topic: this.extractTopic(trimmed),
+      topic: extractTopic(trimmed),
       question: trimmed,
       requestedAt: new Date().toISOString(),
       status: 'pending',
@@ -732,23 +733,6 @@ export class ResearchService extends Service {
       `[research] question: "${request.question.substring(0, 200)}${request.question.length > 200 ? '...' : ''}"`
     );
     return request;
-  }
-
-  private extractTopic(question: string): string {
-    const text = question.toLowerCase();
-
-    if (text.includes('plugin')) return 'plugins';
-    if (text.includes('action')) return 'actions';
-    if (text.includes('provider')) return 'providers';
-    if (text.includes('service')) return 'services';
-    if (text.includes('evaluator')) return 'evaluators';
-    if (text.includes('runtime')) return 'runtime';
-    if (text.includes('database') || text.includes('memory')) return 'database';
-    if (text.includes('config') || text.includes('setting')) return 'configuration';
-    if (text.includes('test')) return 'testing';
-    if (text.includes('build') || text.includes('deploy')) return 'deployment';
-
-    return 'general';
   }
 
   private startProgressUpdates(req: ResearchRequest): ReturnType<typeof setTimeout>[] | null {

@@ -152,5 +152,4 @@ export * from './evaluators/conversationTracker';
 export * from './actions/researchNeeded';
 export * from './types';
 export * from './routes';
-export { queueResearch } from './utils/research_utils';
-export { extractTopic } from './utils/research_utils';
+export { queueResearch, extractTopic } from './utils/research_utils';
