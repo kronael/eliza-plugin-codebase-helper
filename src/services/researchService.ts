@@ -5,7 +5,7 @@ import { FactsService } from './factsService';
 
 const POLL_INTERVAL = 5000;
 const REFRESH_INTERVAL = 6 * 60 * 60 * 1000; // 6 hours
-const TIMEOUT = 1800000; // 30 min
+const TIMEOUT = 600000; // 10 min
 const MAX_QUESTION = 5000;
 const MAX_QUEUE = 100;
 const MIN_QUESTION = 3;
@@ -101,7 +101,7 @@ function buildResearchPrompt(runtime: IAgentRuntime): string {
   if (docsList) contextSection += `\n**Documentation:**\n${docsList}\n`;
   if (contextList) contextSection += `\n**Additional context:**\n${contextList}\n`;
 
-  return `Research the following question.
+  return `Research the following question. You have 10 MINUTES max - be focused, don't over-explore.
 
 QUESTION: {{QUESTION}}
 
@@ -110,6 +110,10 @@ ${contextSection}
 
 - **{{CODEBASE_DIR}}**: Persistent storage for git clones (check here first before cloning)
 - **Current dir**: {{CODEBASE_ROOT}} (the bot's codebase)
+
+# Time constraint
+
+You have 10 minutes. Prioritize: check existing clones first, only clone if needed, answer quickly.
 
 ${OUTPUT_FORMAT}`;
 }
@@ -756,8 +760,7 @@ export class ResearchService extends Service {
     const intervals = [
       { ms: 120000, min: 2 },
       { ms: 300000, min: 5 },
-      { ms: 600000, min: 10 },
-      { ms: 900000, min: 15 },
+      { ms: 480000, min: 8 },
     ];
 
     for (const { ms, min } of intervals) {
@@ -852,7 +855,7 @@ export class ResearchService extends Service {
     let message: string;
 
     if (errorMsg.includes('Timeout') || errorMsg.includes('timeout')) {
-      message = `WHOA that was a MARATHON! 🏃‍♂️ Hit the 30-minute timeout - your question sent me down a DEEP rabbit hole!
+      message = `WHOA that was a MARATHON! 🏃‍♂️ Hit the 10-minute timeout - your question sent me down a DEEP rabbit hole!
 
 Let's narrow this down:
 • Got a specific file or component in mind?
