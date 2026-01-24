@@ -343,12 +343,20 @@ export class ResearchService extends Service {
     const now = Date.now();
 
     return queue.filter((r) => {
-      if (r.status === 'pending' || r.status === 'in_progress') {
+      const time = new Date(r.requestedAt).getTime();
+      if (isNaN(time)) return false;
+
+      // Stale in_progress: stuck longer than timeout + buffer
+      if (r.status === 'in_progress' && now - time > TIMEOUT + 60_000) {
+        logger.warn(`[research] stale in_progress request ${r.id}, marking failed`);
+        r.status = 'failed';
+        r.error = 'StaleTimeout: exceeded max processing time';
         return true;
       }
 
-      const time = new Date(r.requestedAt).getTime();
-      if (isNaN(time)) return false;
+      if (r.status === 'pending' || r.status === 'in_progress') {
+        return true;
+      }
 
       return now - time < MAX_AGE;
     });
@@ -436,7 +444,9 @@ export class ResearchService extends Service {
 
       if (!output || output.trim().length === 0) {
         logger.error('[research] claude returned empty output');
-        logger.debug(`[research] stderr: ${stderr.substring(0, 500)}`);
+        if (stderr) {
+          logger.error(`[research] stderr: ${stderr.substring(0, 500)}`);
+        }
         throw new Error('EmptyOutput: claude returned nothing');
       }
 
