@@ -680,7 +680,7 @@ export class ResearchService extends Service {
     for (const { ms, min } of intervals) {
       timers.push(
         setTimeout(() => {
-          this.sendProgressUpdate(req.roomId!, min).catch((e) =>
+          this.sendProgressUpdate(req.roomId!, min, req.question).catch((e) =>
             logger.debug('[research] progress update failed:', e?.message || String(e))
           );
         }, ms)
@@ -736,17 +736,26 @@ export class ResearchService extends Service {
 
   private async sendProgressUpdate(
     roomId: string,
-    min: number
+    min: number,
+    question?: string
   ): Promise<void> {
-    const messages: Record<number, string> = {
-      2: '🔍 still researching, exploring repos...',
-      5: '📖 deep dive in progress, reading documentation...',
-      10: '🔎 comprehensive analysis, cross-referencing files...',
-      15: '📝 finalizing findings and compiling report...',
-    };
-
-    const msg = messages[min] || `🔍 research in progress (${min} min)...`;
-    await this.sendDirectMessage(roomId, msg);
+    const topic = question?.slice(0, 80) || 'the question';
+    try {
+      const result = await this.runtime.generateText(
+        `You're a code research bot, ${min} minutes into researching: "${topic}". Write a ONE-LINE progress update (max 120 chars). Be creative, varied - can be witty, a dev joke, or just informative. Include one emoji. Never repeat yourself. Output ONLY the message.`,
+        { modelType: 'TEXT_SMALL' }
+      );
+      let msg = result?.text?.trim()
+        ?.replace(/^\s*<response>\s*/i, '')
+        ?.replace(/\s*<\/response>\s*$/i, '')
+        ?.trim();
+      if (!msg || msg.length < 5) {
+        msg = `🔍 still digging (${min} min)...`;
+      }
+      await this.sendDirectMessage(roomId, msg);
+    } catch {
+      await this.sendDirectMessage(roomId, `🔍 still researching (${min} min)...`);
+    }
   }
 
   private async sendFailureNotification(req: ResearchRequest, errorMsg: string): Promise<void> {
