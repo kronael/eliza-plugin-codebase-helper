@@ -286,6 +286,29 @@ export class ResearchService extends Service {
           req.status = 'in_progress';
           await this.saveQueue(queue);
 
+          // Notify user that research has started
+          if (req.roomId) {
+            try {
+              const result = await this.runtime.generateText(
+                `You're a code research bot starting to research this question:\n"${req.question.slice(0, 200)}"\n\nWrite a short (1-2 lines) message telling the user what you're about to look into. Be specific about the topic. Conversational, one emoji. Output ONLY the message.`,
+                { modelType: 'TEXT_SMALL' }
+              );
+              let msg = result?.text?.trim()
+                ?.replace(/^\s*<response>\s*/i, '')
+                ?.replace(/\s*<\/response>\s*$/i, '')
+                ?.trim();
+              if (!msg || msg.length < 5) {
+                msg = `🔬 Researching: ${req.question.slice(0, 80)}`;
+              }
+              await this.sendDirectMessage(req.roomId, msg);
+            } catch {
+              await this.sendDirectMessage(
+                req.roomId,
+                `🔬 Researching: ${req.question.slice(0, 80)}`
+              );
+            }
+          }
+
           const progressTimers = this.startProgressUpdates(req);
 
           let result: ResearchResult;
