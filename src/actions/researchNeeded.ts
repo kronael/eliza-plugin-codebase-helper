@@ -279,13 +279,26 @@ export const researchNeededAction: Action = {
     message: Memory,
     _state: State | undefined,
     _options: Record<string, unknown> | undefined,
-    callback?: HandlerCallback
+    callback?: HandlerCallback,
+    responses?: Memory[]
   ): Promise<ActionResult> => {
     logger.info('[research] HANDLER CALLED - starting research action');
     logger.info(`[research] message text: "${message.content?.text?.slice(0, 100)}"`);
 
-    // Validate question
-    const validation = validateQuestion(message.content?.text);
+    // Extract research_question from LLM response if available
+    // The LLM that decided RESEARCH_NEEDED can formulate a better question
+    const llmResponse = responses?.[0]?.content;
+    const llmResearchQuestion = typeof llmResponse?.research_question === 'string'
+      ? llmResponse.research_question.trim()
+      : null;
+
+    if (llmResearchQuestion && llmResearchQuestion.length > 10) {
+      logger.info(`[research] using LLM-formulated question: "${llmResearchQuestion.slice(0, 80)}"`);
+    }
+
+    // Validate question - prefer LLM's research_question over raw message
+    const rawText = message.content?.text;
+    const validation = validateQuestion(llmResearchQuestion || rawText);
     if (!validation.valid) {
       // Don't send error to user - just log it
       logger.debug(`[research] validation failed: ${validation.error}`);
@@ -297,30 +310,39 @@ export const researchNeededAction: Action = {
 
     let question = validation.question;
 
-    // Resolve short affirmatives ("yes", "sure", etc.) to actual question
-    if (question.length < 20 && SHORT_AFFIRMATIVE.test(question)) {
+    // If no LLM question and message is short/affirmative, resolve from context
+    if (!llmResearchQuestion && question.length < 20 && SHORT_AFFIRMATIVE.test(question)) {
       const memories = await runtime.getMemories({
         roomId: message.roomId,
         tableName: 'memories',
-        count: 5,
+        count: 10,
         unique: false,
       });
 
-      const botMessages = memories
-        .filter(m => m.agentId === runtime.agentId)
-        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      // Get recent conversation (both user and bot messages)
+      const recentMessages = memories
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .slice(0, 6);
 
-      if (botMessages.length > 0) {
-        const lastBotText = botMessages[0]?.content?.text || '';
+      // Build conversation context
+      const conversationContext = recentMessages
+        .reverse()
+        .map(m => {
+          const role = m.agentId === runtime.agentId ? 'Bot' : 'User';
+          return `${role}: ${m.content?.text?.slice(0, 300) || ''}`;
+        })
+        .join('\n');
+
+      if (conversationContext.length > 50) {
         const resolved = await runtime.generateText(
-          `The user said "${question}" in response to this bot message:\n\n"${lastBotText.slice(0, 500)}"\n\nWhat specific question should be researched? Extract it as a single focused research question. Output ONLY the question, nothing else.`,
+          `Given this conversation:\n\n${conversationContext}\n\nThe user just said "${question}" to confirm they want research.\n\nFormulate a specific, focused research question based on the conversation context. Output ONLY the question, nothing else.`,
           { modelType: 'TEXT_SMALL' }
         );
         const resolvedText = resolved?.text?.trim();
         if (resolvedText && resolvedText.length > 10) {
           question = resolvedText;
           logger.info(
-            `[research] resolved short answer to: "${question.slice(0, 80)}"`
+            `[research] resolved from context to: "${question.slice(0, 80)}"`
           );
         }
       }
