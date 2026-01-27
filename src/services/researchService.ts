@@ -4,6 +4,32 @@ import type { ResearchRequest, ResearchResult } from '../types/research';
 import { extractTopic } from '../utils/research_utils';
 import { FactsService } from './factsService';
 
+// Minimal interface for ClaudeCodeService (from eliza-plugin-claude-code)
+// Defined inline to avoid hard dependency on unpublished peer package
+interface ClaudeCodeService {
+  research(prompt: string, options: {
+    cwd?: string;
+    allowedTools?: string;
+    disallowedTools?: string;
+    timeout?: number;
+  }): Promise<{
+    output: string;
+    stderr: string;
+    exitCode: number;
+  }>;
+}
+
+// Auth error detection (mirrors eliza-plugin-claude-code/isAuthError)
+function isAuthError(text: string): boolean {
+  if (!text) return false;
+  const lower = text.toLowerCase();
+  return lower.includes('oauth') && (lower.includes('expired') || lower.includes('invalid'))
+    || lower.includes('authentication required')
+    || lower.includes('not authenticated')
+    || lower.includes('401')
+    || lower.includes('unauthorized');
+}
+
 const POLL_INTERVAL = 5000;
 const REFRESH_INTERVAL = 6 * 60 * 60 * 1000; // 6 hours
 const TIMEOUT = 600000; // 10 min
@@ -429,11 +455,57 @@ export class ResearchService extends Service {
       logger.debug(`[research] context: ${conversationContext.length} chars`);
     }
 
+    // Try to use ClaudeCodeService for unified auth handling
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const claudeService = this.runtime.getService('claude_code') as any as ClaudeCodeService | undefined;
+
+    if (claudeService?.research) {
+      logger.debug('[research] using ClaudeCodeService');
+      const result = await claudeService.research(promptWithDirs, {
+        cwd: this.codebaseRoot,
+        allowedTools: ALLOWED_TOOLS,
+        disallowedTools: DISALLOWED_TOOLS,
+        timeout: TIMEOUT,
+      });
+
+      if (result.exitCode !== 0) {
+        // Check for auth errors
+        if (isAuthError(result.stderr) || isAuthError(result.output)) {
+          throw new Error('AuthError: OAuth token expired. Run: claude login');
+        }
+        logger.error(`[research] claude exited with code ${result.exitCode}`);
+        logger.error(`[research] stderr: ${result.stderr.substring(0, 500)}`);
+        throw new Error(`ClaudeExit ${result.exitCode}: ${result.stderr.trim() || 'unknown'}`);
+      }
+
+      if (!result.output || result.output.trim().length === 0) {
+        logger.error('[research] claude returned empty output');
+        if (result.stderr) {
+          logger.error(`[research] stderr: ${result.stderr.substring(0, 500)}`);
+        }
+        throw new Error('EmptyOutput: claude returned nothing');
+      }
+
+      logger.debug(`[research] claude output: ${result.output.length} chars`);
+      const parsed = this.parseOutput(result.output);
+      logger.debug(`[research] parsed ${parsed.sources.length} sources`);
+      return parsed;
+    }
+
+    // Fallback to direct invocation (backward compat)
+    logger.debug('[research] ClaudeCodeService not available, using direct invocation');
+    return this.researchDirect(promptWithDirs);
+  }
+
+  /**
+   * Direct CLI invocation (fallback when ClaudeCodeService not available)
+   */
+  private async researchDirect(prompt: string): Promise<ResearchResult> {
     const proc = Bun.spawn(
       [
         'claude',
         '-p',
-        promptWithDirs,
+        prompt,
         '--allowedTools',
         ALLOWED_TOOLS,
         '--disallowedTools',
@@ -475,6 +547,10 @@ export class ResearchService extends Service {
       }
 
       if (exitCode !== 0) {
+        // Check for auth errors
+        if (isAuthError(stderr) || isAuthError(output)) {
+          throw new Error('AuthError: OAuth token expired. Run: claude login');
+        }
         logger.error(`[research] claude exited with code ${exitCode}`);
         logger.error(`[research] stderr: ${stderr.substring(0, 500)}`);
         throw new Error(`ClaudeExit ${exitCode}: ${stderr.trim() || 'unknown'}`);
@@ -874,7 +950,12 @@ export class ResearchService extends Service {
     const adminTags = masterUsers.map(u => `@${u}`).join(' ');
 
     let reason: string;
-    if (errorMsg.includes('Timeout') || errorMsg.includes('timeout')) {
+    let isAuthIssue = false;
+
+    if (errorMsg.includes('AuthError') || isAuthError(errorMsg)) {
+      reason = 'auth expired';
+      isAuthIssue = true;
+    } else if (errorMsg.includes('Timeout') || errorMsg.includes('timeout')) {
       reason = 'hit 10min timeout';
     } else if (errorMsg.includes('EmptyOutput') || errorMsg.includes('empty')) {
       reason = 'came back empty';
@@ -884,9 +965,17 @@ export class ResearchService extends Service {
       reason = 'failed';
     }
 
-    const message = adminTags
-      ? `❌ Research ${reason} on "${preview}"\n\n${adminTags} ^`
-      : `❌ Research ${reason} on "${preview}" — try rephrasing?`;
+    let message: string;
+    if (isAuthIssue) {
+      // Auth errors always notify admins
+      message = adminTags
+        ? `❌ Research ${reason} — need to run \`claude login\`\n\n${adminTags} ^`
+        : `❌ Research ${reason} — need to run \`claude login\``;
+    } else {
+      message = adminTags
+        ? `❌ Research ${reason} on "${preview}"\n\n${adminTags} ^`
+        : `❌ Research ${reason} on "${preview}" — try rephrasing?`;
+    }
 
     await this.sendDirectMessage(req.roomId, message);
   }

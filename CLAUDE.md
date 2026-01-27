@@ -30,7 +30,16 @@
 bun run build    # tsup
 bun run dev      # tsup --watch
 bun run lint     # prettier --check
+npm publish      # Publish to npm
 ```
+
+## Standalone Build
+
+This package builds standalone (not requiring monorepo context):
+- tsconfig.json is self-contained (no parent extends)
+- @elizaos/core and @elizaos/plugin-claude-code as peerDependencies
+- Dev deps include @types/bun and @types/node for type checking
+- For local dev, link plugin-claude-code: `bun link @elizaos/plugin-claude-code`
 
 ## NEVER
 

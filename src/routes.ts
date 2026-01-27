@@ -68,13 +68,31 @@ export const routes: Route[] = [
     path: '/evangelist/dashboard',
     type: 'GET',
     public: true,
-    name: 'CodeHelper',
+    name: 'Evangelist',
     handler: async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
         // ESM-compatible way to get __dirname
         const currentDir = dirname(fileURLToPath(import.meta.url));
         const dashboardPath = join(currentDir, '..', 'public', 'dashboard.html');
-        const html = readFileSync(dashboardPath, 'utf-8');
+        let html = readFileSync(dashboardPath, 'utf-8');
+
+        // Inject URL prefix from reverse proxy headers or env
+        // Common headers: X-Forwarded-Prefix, X-Script-Name, X-Ingress-Path
+        const headers = req.headers || {};
+        const prefix = (headers['x-forwarded-prefix'] as string)
+          || (headers['x-script-name'] as string)
+          || (headers['x-ingress-path'] as string)
+          || process.env.URL_PREFIX
+          || '';
+
+        // Inject prefix as meta tag in <head>
+        if (prefix) {
+          html = html.replace(
+            '<head>',
+            `<head>\n  <meta name="api-prefix" content="${prefix}">`
+          );
+        }
+
         res.setHeader?.('Content-Type', 'text/html');
         res.send(html);
       } catch {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CodeHelper Dashboard</title>
+  <title>Evangelist Dashboard</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -61,11 +61,13 @@
     .bar-value { width: 50px; text-align: right; font-size: 12px; color: #c9d1d9; }
     .live-indicator { display: inline-block; width: 8px; height: 8px; background: #3fb950; border-radius: 50%; margin-right: 8px; animation: pulse 2s infinite; }
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    .error-banner { background: #f8514920; border: 1px solid #f85149; padding: 10px; border-radius: 6px; margin-bottom: 20px; color: #f85149; display: none; }
   </style>
 </head>
 <body>
+  <div id="errorBanner" class="error-banner"></div>
   <div class="header">
-    <h1><span class="live-indicator"></span>CodeHelper Dashboard</h1>
+    <h1><span class="live-indicator"></span>Evangelist Dashboard</h1>
     <button class="refresh-btn" onclick="loadStats()">Refresh</button>
   </div>
 
@@ -123,16 +125,83 @@
   </div>
 
   <script>
-    const API_BASE = '/api/codebase-helper';
+    // Get URL prefix from various sources
+    // Priority: URL param > localStorage > meta tag > empty
+    function getUrlPrefix() {
+      const params = new URLSearchParams(window.location.search);
+      const fromParam = params.get('prefix');
+      if (fromParam) {
+        localStorage.setItem('elizaUrlPrefix', fromParam);
+        return fromParam;
+      }
+      const fromStorage = localStorage.getItem('elizaUrlPrefix');
+      if (fromStorage) return fromStorage;
+      const meta = document.querySelector('meta[name="api-prefix"]');
+      if (meta) return meta.getAttribute('content') || '';
+      return '';
+    }
+
+    // Extract API base from current URL
+    // URL formats (after proxy strips prefix):
+    //   /api/agents/{agentId}/plugins/plugin-evangelist/evangelist/dashboard
+    function getApiBase() {
+      const prefix = getUrlPrefix();
+      const path = window.location.pathname;
+      // Match: /api/agents/{uuid}/plugins/plugin-evangelist
+      const match = path.match(/^(\/api\/agents\/[a-f0-9-]+\/plugins\/plugin-evangelist)/i);
+      if (match) {
+        return prefix + match[1] + '/evangelist';
+      }
+      // Fallback for direct access or testing
+      return prefix + '/evangelist';
+    }
+
+    const API_BASE = getApiBase();
+
+    // Get API key from URL params or localStorage
+    function getApiKey() {
+      const params = new URLSearchParams(window.location.search);
+      const key = params.get('key') || localStorage.getItem('elizaApiKey');
+      if (key) localStorage.setItem('elizaApiKey', key);
+      return key;
+    }
+
+    function showError(msg) {
+      const banner = document.getElementById('errorBanner');
+      banner.textContent = msg;
+      banner.style.display = 'block';
+    }
+
+    function hideError() {
+      document.getElementById('errorBanner').style.display = 'none';
+    }
 
     async function loadStats() {
       try {
-        const res = await fetch(`${API_BASE}/stats`);
+        const headers = {};
+        const apiKey = getApiKey();
+        if (apiKey) {
+          headers['X-API-KEY'] = apiKey;
+        }
+
+        const res = await fetch(`${API_BASE}/stats`, { headers });
+
+        if (res.status === 401 || res.status === 403) {
+          showError('Authentication required. Add ?key=YOUR_API_KEY to the URL.');
+          renderStats(getMockData());
+          return;
+        }
+
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        hideError();
         const stats = await res.json();
         renderStats(stats);
       } catch (e) {
         console.error('Failed to load stats:', e);
-        // Use mock data for demo
+        showError('Failed to load stats: ' + e.message);
         renderStats(getMockData());
       }
     }
@@ -162,7 +231,7 @@
         .sort((a, b) => b[1] - a[1])
         .map(([action, count]) => `
           <div class="bar-item">
-            <div class="bar-label">${action.replace('_', ' ')}</div>
+            <div class="bar-label">${action.replace(/_/g, ' ')}</div>
             <div class="bar-container">
               <div class="bar-fill" style="width: ${(count / maxAction) * 100}%"></div>
             </div>
@@ -184,7 +253,7 @@
       recentEl.innerHTML = stats.recentActivity.map(e => `
         <tr>
           <td class="time">${formatTime(e.timestamp)}</td>
-          <td>${e.userName || 'user'}</td>
+          <td>${escapeHtml(e.userName || 'user')}</td>
           <td class="query">${escapeHtml(e.query.slice(0, 50))}${e.query.length > 50 ? '...' : ''}</td>
           <td><span class="action-tag">${e.action}</span></td>
           <td class="${e.success ? 'success' : 'failure'}">${e.success ? '✓' : '✗'}</td>
@@ -197,6 +266,7 @@
     }
 
     function escapeHtml(str) {
+      if (!str) return '';
       return str.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 

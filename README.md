@@ -1,4 +1,4 @@
-# @elizaos/plugin-evangelist
+# eliza-plugin-evangelist
 
 ElizaOS plugin that turns a bot into a code evangelist. Researches codebases
 via Claude Code, builds institutional knowledge as YAML facts, and answers
@@ -7,7 +7,7 @@ questions from accumulated knowledge. Learns from community feedback.
 ## Installation
 
 ```bash
-bun add @elizaos/plugin-evangelist
+bun add eliza-plugin-evangelist
 
 # Requires Claude Code CLI for research
 bun install -g @anthropic-ai/claude-code
@@ -25,7 +25,7 @@ Add to your character file:
 
 ```json
 {
-  "plugins": ["@elizaos/plugin-evangelist"],
+  "plugins": ["eliza-plugin-evangelist"],
   "settings": {
     "codebase": {
       "rootPath": "/srv/data/mybot/codebase",
