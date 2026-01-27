@@ -20,6 +20,7 @@
   },
   "files": [
     "dist",
+    "public",
     "src",
     "tsconfig.json",
     "README.md",
