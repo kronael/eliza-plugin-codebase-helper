@@ -13,7 +13,6 @@ import { CodebaseService } from '../services/codebaseService';
 
 const MIN_QUESTION_LENGTH = 3;
 const MAX_QUESTION_LENGTH = 5000;
-const MIN_MESSAGE_LENGTH = 10;
 const HIGH_SIMILARITY_THRESHOLD = 0.7;
 
 const SHORT_AFFIRMATIVE =
@@ -139,11 +138,6 @@ export const researchNeededAction: Action = {
   validate: async (runtime: IAgentRuntime, message: Memory, _state?: State): Promise<boolean> => {
     const text = message.content?.text;
     if (!text || typeof text !== 'string') {
-      return false;
-    }
-
-    // Skip very short messages
-    if (text.length < MIN_MESSAGE_LENGTH) {
       return false;
     }
 
