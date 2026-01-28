@@ -8,8 +8,9 @@ export type ResearchStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
  * - low_similarity: Automatically triggered due to low knowledge match
  * - explicit: User or agent explicitly requested research
  * - follow_up: Follow-up research on a previous topic
+ * - auto_critique: Automatically triggered to verify unsubstantiated code claims
  */
-export type ResearchTrigger = 'low_similarity' | 'explicit' | 'follow_up';
+export type ResearchTrigger = 'low_similarity' | 'explicit' | 'follow_up' | 'auto_critique';
 
 /**
  * Topic categories for research requests
@@ -114,7 +115,7 @@ export function isResearchRequest(value: unknown): value is ResearchRequest {
     typeof obj.status === 'string' &&
     ['pending', 'in_progress', 'completed', 'failed'].includes(obj.status) &&
     typeof obj.trigger === 'string' &&
-    ['low_similarity', 'explicit', 'follow_up'].includes(obj.trigger)
+    ['low_similarity', 'explicit', 'follow_up', 'auto_critique'].includes(obj.trigger)
   );
 }
 

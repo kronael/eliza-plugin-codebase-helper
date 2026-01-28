@@ -122,7 +122,7 @@ function needsClarification(question: string): { needs: boolean; questions?: str
 export const researchNeededAction: Action = {
   name: 'RESEARCH_NEEDED',
   description:
-    'Deep research for external systems and codebases. Clones repos, searches web, explores docs. Use when SEARCH_CODE finds nothing or for systems not in this codebase.',
+    'Deep research for external systems and codebases. Clones repos, searches code, explores docs. Use for any code question requiring thorough investigation.',
   similes: [
     'need to research',
     'not sure about',

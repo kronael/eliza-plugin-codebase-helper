@@ -11,7 +11,7 @@ const REACTION_TYPES: Record<string, string> = {
   ok: '✅',
 };
 
-const SUBSTANTIVE_ACTIONS = ['REPLY', 'SEARCH_CODE', 'RESEARCH_NEEDED'];
+const SUBSTANTIVE_ACTIONS = ['REPLY', 'RESEARCH_NEEDED'];
 const MIN_RESPONSE_LENGTH = 50;
 const ADMIN_CACHE_TTL_MS = 60_000;
 

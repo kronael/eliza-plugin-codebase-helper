@@ -9,7 +9,6 @@ import { KnowledgeDiscoveryService } from './services/knowledgeDiscoveryService'
 import { FactsService } from './services/factsService';
 import { FeedbackService } from './services/feedbackService';
 
-import { searchCodeAction } from './actions/searchCode';
 import { readFileAction } from './actions/readFile';
 import { showStructureAction } from './actions/showStructure';
 import { searchDocsAction } from './actions/searchDocs';
@@ -40,6 +39,7 @@ import { sessionGuardProvider } from './providers/sessionGuard';
 import { knowledgeContextProvider } from './providers/knowledgeContext';
 
 import { conversationTrackerEvaluator } from './evaluators/conversationTracker';
+import { responseCritiqueEvaluator } from './evaluators/responseCritique';
 
 import { routes } from './routes';
 
@@ -86,7 +86,6 @@ export const evangelistPlugin: Plugin = {
     banUserAction,
     unbanUserAction,
 
-    searchCodeAction,
     readFileAction,
     showStructureAction,
     searchDocsAction,
@@ -121,7 +120,7 @@ export const evangelistPlugin: Plugin = {
     codebaseContextProvider,
   ],
 
-  evaluators: [conversationTrackerEvaluator],
+  evaluators: [conversationTrackerEvaluator, responseCritiqueEvaluator],
 
   events,
 
@@ -137,7 +136,7 @@ export * from './services/researchService';
 export * from './services/knowledgeDiscoveryService';
 export * from './services/factsService';
 export * from './services/feedbackService';
-export * from './actions/searchCode';
+export * from './evaluators/responseCritique';
 export * from './actions/readFile';
 export * from './actions/showStructure';
 export * from './actions/searchDocs';
