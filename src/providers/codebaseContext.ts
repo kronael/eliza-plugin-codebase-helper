@@ -45,9 +45,21 @@ export const codebaseContextProvider: Provider = {
   name: 'codebaseContext',
   description: 'Provides codebase context and guidance for code questions',
 
-  get: async (runtime: IAgentRuntime, message: Memory, _state: State): Promise<ProviderResult> => {
-    const text = message.content?.text || '';
+  get: async (runtime: IAgentRuntime, message: Memory, state: State): Promise<ProviderResult> => {
+    // Use resolved context if available (from conversationContextProvider)
+    const resolvedContext = state?.data?.resolvedContext as {
+      originalMessage?: string;
+      resolvedQuestion?: string;
+      isConfirmation?: boolean;
+    } | undefined;
+
+    const rawText = message.content?.text || '';
+    const text = resolvedContext?.resolvedQuestion || rawText;
     const cacheKey = message.id || text.slice(0, 100);
+
+    if (resolvedContext?.resolvedQuestion) {
+      logger.info(`[CODEBASE_PROVIDER] Using resolved context: "${text.slice(0, 50)}"`);
+    }
 
     // Return cached result for same message
     const cached = resultCache.get(cacheKey);

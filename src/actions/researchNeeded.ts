@@ -121,7 +121,8 @@ function needsClarification(question: string): { needs: boolean; questions?: str
 export const researchNeededAction: Action = {
   name: 'RESEARCH_NEEDED',
   description:
-    'Deep research for external systems and codebases. Clones repos, searches code, explores docs. Use for any code question requiring thorough investigation.',
+    'Deep research for external systems and codebases. Clones repos, searches code, explores docs. ' +
+    'IMPORTANT: When using this action, include <research_question>your specific question</research_question> in your XML response.',
   similes: [
     'need to research',
     'not sure about',
@@ -135,17 +136,30 @@ export const researchNeededAction: Action = {
     'analyze in detail',
   ],
 
-  validate: async (runtime: IAgentRuntime, message: Memory, _state?: State): Promise<boolean> => {
-    const text = message.content?.text;
-    if (!text || typeof text !== 'string') {
+  validate: async (runtime: IAgentRuntime, message: Memory, state?: State): Promise<boolean> => {
+    const rawText = message.content?.text;
+    if (!rawText || typeof rawText !== 'string') {
       return false;
     }
+
+    // Use resolved context if available (from conversationContextProvider)
+    const resolvedContext = state?.data?.resolvedContext as {
+      originalMessage?: string;
+      resolvedQuestion?: string;
+      isConfirmation?: boolean;
+    } | undefined;
+
+    const text = resolvedContext?.resolvedQuestion || rawText;
 
     // Dedup: validate() fires multiple times per message cycle
     const cacheKey = text.slice(0, 100);
     const cached = validateCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < VALIDATE_CACHE_TTL) {
       return cached.result;
+    }
+
+    if (resolvedContext?.resolvedQuestion) {
+      logger.info(`[research] validate using resolved: "${text.slice(0, 50)}"`);
     }
 
     const lowerText = text.toLowerCase().trim();
@@ -271,7 +285,7 @@ export const researchNeededAction: Action = {
   handler: async (
     runtime: IAgentRuntime,
     message: Memory,
-    _state: State | undefined,
+    state: State | undefined,
     _options: Record<string, unknown> | undefined,
     callback?: HandlerCallback,
     responses?: Memory[]
@@ -279,8 +293,18 @@ export const researchNeededAction: Action = {
     logger.info('[research] HANDLER CALLED - starting research action');
     logger.info(`[research] message text: "${message.content?.text?.slice(0, 100)}"`);
 
+    // Check for resolved context from conversationContextProvider (highest priority)
+    const resolvedContext = state?.data?.resolvedContext as {
+      originalMessage?: string;
+      resolvedQuestion?: string;
+      isConfirmation?: boolean;
+    } | undefined;
+
+    if (resolvedContext?.resolvedQuestion) {
+      logger.info(`[research] using pre-resolved context: "${resolvedContext.resolvedQuestion.slice(0, 80)}"`);
+    }
+
     // Extract research_question from LLM response if available
-    // The LLM that decided RESEARCH_NEEDED can formulate a better question
     const llmResponse = responses?.[0]?.content;
     const llmResearchQuestion = typeof llmResponse?.research_question === 'string'
       ? llmResponse.research_question.trim()
@@ -290,11 +314,11 @@ export const researchNeededAction: Action = {
       logger.info(`[research] using LLM-formulated question: "${llmResearchQuestion.slice(0, 80)}"`);
     }
 
-    // Validate question - prefer LLM's research_question over raw message
+    // Priority: 1) LLM research_question, 2) resolved context, 3) raw message
     const rawText = message.content?.text;
-    const validation = validateQuestion(llmResearchQuestion || rawText);
+    const questionSource = llmResearchQuestion || resolvedContext?.resolvedQuestion || rawText;
+    const validation = validateQuestion(questionSource);
     if (!validation.valid) {
-      // Don't send error to user - just log it
       logger.debug(`[research] validation failed: ${validation.error}`);
       return {
         success: false,
@@ -304,14 +328,19 @@ export const researchNeededAction: Action = {
 
     let question = validation.question;
 
-    // If no LLM question and message is short/affirmative, resolve from context
-    if (!llmResearchQuestion && question.length < 20 && SHORT_AFFIRMATIVE.test(question)) {
+    // Only do manual resolution if we don't have resolved context or LLM question
+    const needsManualResolution = !llmResearchQuestion && !resolvedContext?.resolvedQuestion &&
+      question.length < 20 && SHORT_AFFIRMATIVE.test(question);
+    logger.info(`[research] needs manual resolution: ${needsManualResolution} (llmQ=${!!llmResearchQuestion}, resolved=${!!resolvedContext?.resolvedQuestion}, len=${question.length})`);
+
+    if (needsManualResolution) {
       const memories = await runtime.getMemories({
         roomId: message.roomId,
         tableName: 'memories',
         count: 10,
         unique: false,
       });
+      logger.info(`[research] got ${memories.length} memories for context resolution`);
 
       // Get recent conversation (both user and bot messages)
       const recentMessages = memories
@@ -327,18 +356,23 @@ export const researchNeededAction: Action = {
         })
         .join('\n');
 
+      logger.info(`[research] context length: ${conversationContext.length}`);
+
       if (conversationContext.length > 50) {
         const resolved = await runtime.generateText(
           `Given this conversation:\n\n${conversationContext}\n\nThe user just said "${question}" to confirm they want research.\n\nFormulate a specific, focused research question based on the conversation context. Output ONLY the question, nothing else.`,
           { modelType: 'TEXT_SMALL' }
         );
         const resolvedText = resolved?.text?.trim();
+        logger.info(`[research] generateText returned: "${resolvedText?.slice(0, 80) || 'null'}"`);
         if (resolvedText && resolvedText.length > 10) {
           question = resolvedText;
           logger.info(
             `[research] resolved from context to: "${question.slice(0, 80)}"`
           );
         }
+      } else {
+        logger.warn(`[research] context too short (${conversationContext.length}), cannot resolve`);
       }
     }
 

@@ -34,6 +34,7 @@ import { requestHelpAction } from './actions/helpSession';
 import { banUserAction } from './actions/helpSession';
 import { unbanUserAction } from './actions/helpSession';
 
+import { conversationContextProvider } from './providers/conversationContext';
 import { codebaseContextProvider } from './providers/codebaseContext';
 import { sessionGuardProvider } from './providers/sessionGuard';
 import { knowledgeContextProvider } from './providers/knowledgeContext';
@@ -115,6 +116,7 @@ export const evangelistPlugin: Plugin = {
   ],
 
   providers: [
+    conversationContextProvider,  // Must run first to resolve short messages
     sessionGuardProvider,
     knowledgeContextProvider,
     codebaseContextProvider,
@@ -144,6 +146,7 @@ export * from './actions/viewStats';
 export * from './actions/handleForward';
 export * from './actions/ticketHelper';
 export * from './actions/helpSession';
+export * from './providers/conversationContext';
 export * from './providers/codebaseContext';
 export * from './providers/sessionGuard';
 export * from './providers/knowledgeContext';
