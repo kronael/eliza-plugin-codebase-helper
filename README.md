@@ -1,114 +1,158 @@
 # eliza-plugin-evangelist
 
-ElizaOS plugin that turns a bot into a code evangelist. Researches codebases
-via Claude Code, builds institutional knowledge as YAML facts, and answers
-questions from accumulated knowledge. Learns from community feedback.
+ElizaOS plugin for AI code evangelism. Runs deep research sessions via Claude
+Code CLI, builds institutional knowledge as YAML facts, and answers questions
+from accumulated knowledge.
 
 ## Installation
 
 ```bash
-bun add eliza-plugin-evangelist
+bun add github:kronael/eliza-plugin-evangelist
+```
 
-# Requires Claude Code CLI for research
+Requires Claude Code CLI:
+```bash
 bun install -g @anthropic-ai/claude-code
+claude login
 ```
 
 ## Prerequisites
 
-- Node.js 23+ and [Bun](https://bun.sh)
-- Claude Code CLI in PATH
+- Bun runtime (uses `Bun.spawn`, not `child_process`)
+- Claude Code CLI authenticated (`claude login`)
 - `ANTHROPIC_API_KEY` in environment
 
 ## Usage
 
-Add to your character file:
+Add to character file:
 
 ```json
 {
   "plugins": ["eliza-plugin-evangelist"],
   "settings": {
     "codebase": {
-      "rootPath": "/srv/data/mybot/codebase",
-      "includePatterns": ["**/*.ts", "**/*.md", "**/*.json"],
-      "excludePatterns": ["**/node_modules/**", "**/dist/**"]
+      "rootPath": "/srv/data/mybot/codebase"
     },
     "research": {
-      "focus": "My Project",
-      "githubOrg": "my-org",
+      "focus": "Marinade Finance",
+      "githubOrg": "marinade-finance",
       "relatedProjects": [
-        {"name": "Core", "repos": ["core", "sdk"]}
+        {"name": "Liquid Staking", "repos": ["liquid-staking-program"]}
       ],
-      "websites": [
-        {"url": "https://docs.example.com", "description": "Docs"}
-      ]
-    },
-    "restrictToSessions": false
+      "websites": ["https://docs.marinade.finance"],
+      "documentation": ["https://docs.marinade.finance/developers"]
+    }
   }
 }
 ```
 
-## Running
+## How Research Works
 
-```bash
-bun run build
-bun run packages/cli/src/index.ts --character cfg/mybot.character.json
+1. **Trigger**: LLM outputs `RESEARCH_NEEDED` action when knowledge gap detected
+2. **Queue**: Request added to in-memory queue with conversation context
+3. **Poll**: ResearchService polls queue every 5s, processes pending requests
+4. **Execute**: Claude Code CLI invoked with read-only tools + web search
+5. **Parse**: Output parsed into comprehensive findings, answer, sources
+6. **Store**: Findings saved to `facts/research/<topic>.yml`
+7. **Respond**: Bot generates response from findings and sends to user
+
+Research runs in background. User gets progress updates at 2min, 5min, 8min.
+10 minute timeout per request.
+
+### Research Question Extraction
+
+The LLM that decides to research also formulates the question via
+`<research_question>` XML field. This prevents "yes" becoming the research
+query when user confirms a suggestion.
+
+### Allowed Tools
+
+Research has restricted tool access (security):
+- Read, Glob, Grep, WebSearch, WebFetch
+- Write only to `*/CLAUDE.md` (institutional knowledge)
+- Bash limited to: ls, find, tree, head, tail, wc, cat, file, stat, git, curl, wget
+- NO Edit, npm, bun (prevents code execution)
+
+## Facts System
+
+YAML-based knowledge store in `facts/` directory. Git-trackable, loaded at
+startup, searchable via embeddings.
+
+### Structure
+
+```yaml
+# facts/research/liquid-staking.yml
+topic: liquid staking
+researched_at: 2024-01-15T10:30:00Z
+findings:
+  - "mSOL is the liquid staking token representing staked SOL"
+  - "Stake accounts are delegated to validators selected by the algorithm"
+```
+
+### Seed Facts
+
+Add manual facts to `facts/` before research:
+
+```yaml
+# facts/basics.yml
+- finding: "The SDK provides createClient() in src/client.ts"
+  topic: sdk
+  source: manual
 ```
 
 ## Configuration
 
 | Setting | Purpose |
 |---------|---------|
-| `codebase.rootPath` | Directory to search locally |
-| `codebase.includePatterns` | Glob patterns to include |
-| `codebase.excludePatterns` | Glob patterns to exclude |
-| `codebase.docsPath` | Documentation directory for SEARCH_DOCS |
-| `research.focus` | Context label for research prompts |
-| `research.githubOrg` | GitHub org for cloning repos |
+| `codebase.rootPath` | Local search directory |
+| `research.focus` | Context label for prompts |
+| `research.githubOrg` | GitHub org for cloning |
 | `research.relatedProjects` | Projects with name/repos/description |
-| `research.websites` | Authoritative URLs for research |
-| `research.externalKeywords` | Terms that indicate external systems |
+| `research.websites` | URLs for web research |
+| `research.documentation` | Documentation URLs |
+| `research.externalKeywords` | Terms triggering research |
+| `research.conversationHistoryCount` | Messages to include (default: 15) |
+| `research.conversationHistoryMaxChars` | Context char limit (default: 2000) |
 | `restrictToSessions` | Require "I need help" to respond |
-| `masterRoles` | Roles with admin access |
-
-## Seed Facts
-
-Add YAML files to `facts/` directory:
-
-```yaml
-# facts/basics.yaml
-- finding: "The SDK provides createClient() in src/client.ts"
-  topic: sdk
-  source: manual
-```
+| `masterUsers` | Usernames for admin notifications |
 
 ## Environment Variables
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `ANTHROPIC_API_KEY` | required | Claude Code authentication |
-| `CODEBASE_DIR` | `./data/codebase` | Persistent git clones for research |
-| `PREFIX` | none | Base path prefix (CODEBASE_DIR fallback) |
+| `CODEBASE_DIR` | `${PREFIX}/data/codebase` | Persistent git clones |
+| `PREFIX` | none | Base path prefix |
+
+## Services
+
+| Service | Type | Purpose |
+|---------|------|---------|
+| ResearchService | `research_processor` | Background Claude Code research |
+| FactsService | `facts` | YAML knowledge with semantic search |
+| CodebaseService | `codebase` | Local ripgrep code search |
+| ConversationLoggerService | `conversation_logger` | JSONL chat logs |
+| FeedbackService | `feedback` | Telegram reaction buttons |
+| HelpSessionManager | `help_session_manager` | Session-gated responses |
 
 ## HTTP Routes
 
-| Route | Method | Auth | Description |
-|-------|--------|------|-------------|
-| `/evangelist/stats` | GET | key | Conversation stats |
-| `/evangelist/recent` | GET | key | Recent conversations (?limit=N) |
-| `/evangelist/search` | GET | key | Search conversations (?q=term) |
-| `/evangelist/dashboard` | GET | public | HTML dashboard |
+| Route | Method | Description |
+|-------|--------|-------------|
+| `/evangelist/stats` | GET | Conversation stats |
+| `/evangelist/recent` | GET | Recent conversations (?limit=N) |
+| `/evangelist/search` | GET | Search conversations (?q=term) |
+| `/evangelist/dashboard` | GET | HTML dashboard |
 
 ## Troubleshooting
 
-| Issue | Check |
-|-------|-------|
-| Bot not responding | `restrictToSessions` - say "I need help" |
-| Research not triggering | `which claude`, check `codebase.rootPath` |
-| Research timeout | 30min limit, check CODEBASE_DIR writable |
-| No search results | Check includePatterns/excludePatterns |
-| No reaction buttons | Telegram only, needs 50+ char response |
-
-See ARCHITECTURE.md for system design.
+| Issue | Solution |
+|-------|----------|
+| Research not starting | Check `which claude`, run `claude login` |
+| Auth errors | Run `claude login` to refresh OAuth |
+| "yes" becomes research question | Add `<research_question>` to character prompt |
+| No facts found | Check `facts/` directory, run research first |
+| Timeout (10min) | Question too broad, be more specific |
 
 ## License
 
