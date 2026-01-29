@@ -2,7 +2,7 @@ import type { Evaluator, IAgentRuntime, Memory, State } from '@elizaos/core';
 import { logger } from '@elizaos/core';
 import { ResearchService } from '../services/researchService';
 
-// Patterns indicating claims about code behavior
+// Patterns indicating claims about code behavior or specific values
 const CODE_CLAIM_PATTERNS = [
   /the code (does|will|should|can|doesn't|won't)/i,
   /SAM (will|does|should|can|won't|doesn't)/i,
@@ -10,6 +10,11 @@ const CODE_CLAIM_PATTERNS = [
   /this (triggers|causes|results in|leads to)/i,
   /the (function|method|logic|algorithm) (does|will)/i,
   /it (will|does|should) (undelegate|delegate|stake|unstake)/i,
+  // Claims about specific values/thresholds
+  /\b(threshold|minimum|maximum|default|config).*(is|are|set to|equals?).*\d+/i,
+  /\b\d+\s*(SOL|lamports|%|percent)/i,
+  /based on (the )?(code|config|settings)/i,
+  /from (the )?code I'?ve? (seen|read|found)/i,
 ];
 
 // Patterns indicating uncertainty (acceptable)
@@ -21,15 +26,14 @@ const UNCERTAINTY_PATTERNS = [
   /I'll research/i,
 ];
 
-// Patterns indicating evidence (good)
+// Patterns indicating REAL evidence (must be specific, not vague)
 const EVIDENCE_PATTERNS = [
-  /in (the )?file/i,
-  /at line \d+/i,
-  /according to (the )?(code|docs)/i,
-  /\w+\.(ts|rs|py|js):\d+/, // file:line references
+  /\w+\.(ts|rs|py|js|toml|json):\d+/, // file:line references (required)
   /```[\s\S]{20,}```/, // code blocks with actual content
-  /constraints\.ts/i,
-  /calculations\.ts/i,
+  // Specific file mentions with path context
+  /in [`'"]?[\w\-\/]+\.(ts|rs|py|js|toml)['`"]?/i,
+  // URLs to code
+  /github\.com\/[\w\-]+\/[\w\-]+\/(blob|tree)/i,
 ];
 
 export const responseCritiqueEvaluator: Evaluator = {
