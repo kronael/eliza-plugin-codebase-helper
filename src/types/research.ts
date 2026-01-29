@@ -60,6 +60,8 @@ export interface ResearchRequest extends ResearchContext {
   similarity?: number;
   /** Error message if status is 'failed' */
   error?: string;
+  /** Number of times this request has been retried after going stale */
+  retryCount?: number;
   /** Research result if status is 'completed' */
   result?: ResearchResult;
   /** Recent conversation history for context (formatted as chat transcript) */

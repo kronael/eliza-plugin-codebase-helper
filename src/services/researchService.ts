@@ -409,24 +409,47 @@ export class ResearchService extends Service {
 
   /**
    * On startup, recover any in_progress requests from previous run.
-   * These are stale (process died) - reset to pending for automatic retry.
+   * These are stale (process died) - retry once, then apologize and fail.
    */
   private async recoverStaleRequests(): Promise<void> {
     const queue = await this.getQueue();
     let recovered = 0;
+    let failed = 0;
 
     for (const req of queue) {
       if (req.status === 'in_progress') {
-        logger.info(`[research] recovering stale request: ${req.question.slice(0, 50)}...`);
-        req.status = 'pending';
-        req.error = undefined;
-        recovered++;
+        const retries = req.retryCount || 0;
+
+        if (retries >= 1) {
+          // Already retried once - give up and apologize
+          logger.warn(`[research] giving up after retry: ${req.question.slice(0, 50)}...`);
+          req.status = 'failed';
+          req.error = 'ResearchFailed: timed out after retry';
+          failed++;
+
+          // Send apology if we have a room to notify
+          if (req.roomId) {
+            this.sendDirectMessage(
+              req.roomId,
+              `Research timed out: "${req.question.slice(0, 50)}..."\n\n` +
+                `Retried once but still failed. Try a more specific question or break it into smaller parts.`
+            ).catch((e) => logger.error(`[research] failed to send apology: ${e?.message}`));
+          }
+        } else {
+          // First failure - retry
+          logger.info(`[research] retrying stale request: ${req.question.slice(0, 50)}...`);
+          req.status = 'pending';
+          req.retryCount = retries + 1;
+          req.error = undefined;
+          recovered++;
+        }
       }
     }
 
-    if (recovered > 0) {
+    if (recovered > 0 || failed > 0) {
       await this.saveQueue(queue);
-      logger.info(`[research] recovered ${recovered} stale request(s) for retry`);
+      if (recovered > 0) logger.info(`[research] recovered ${recovered} stale request(s) for retry`);
+      if (failed > 0) logger.info(`[research] failed ${failed} request(s) after max retries`);
     }
   }
 
