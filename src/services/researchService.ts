@@ -186,6 +186,9 @@ export class ResearchService extends Service {
     service.codebaseDir = process.env.CODEBASE_DIR || defaultPath;
     logger.info(`[research] codebase directory (persistent): ${service.codebaseDir}`);
 
+    // Recover stale in_progress requests from previous run (reset to pending for retry)
+    await service.recoverStaleRequests();
+
     service.pollTimer = setInterval(() => {
       service.processQueue().catch((e) => {
         logger.error('[research] queue error:', e?.message || String(e));
@@ -402,6 +405,29 @@ export class ResearchService extends Service {
 
       return now - time < MAX_AGE;
     });
+  }
+
+  /**
+   * On startup, recover any in_progress requests from previous run.
+   * These are stale (process died) - reset to pending for automatic retry.
+   */
+  private async recoverStaleRequests(): Promise<void> {
+    const queue = await this.getQueue();
+    let recovered = 0;
+
+    for (const req of queue) {
+      if (req.status === 'in_progress') {
+        logger.info(`[research] recovering stale request: ${req.question.slice(0, 50)}...`);
+        req.status = 'pending';
+        req.error = undefined;
+        recovered++;
+      }
+    }
+
+    if (recovered > 0) {
+      await this.saveQueue(queue);
+      logger.info(`[research] recovered ${recovered} stale request(s) for retry`);
+    }
   }
 
   private async research(question: string, conversationContext?: string): Promise<ResearchResult> {
