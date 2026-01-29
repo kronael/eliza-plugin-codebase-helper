@@ -408,49 +408,104 @@ export class ResearchService extends Service {
   }
 
   /**
-   * On startup, recover any in_progress requests from previous run.
-   * These are stale (process died) - retry once, then apologize and fail.
+   * Recover in_progress requests left over from a previous run (e.g., after crash/restart).
+   *
+   * Strategy:
+   * - retryCount=0: Reset to pending for one retry attempt
+   * - retryCount>=1: Mark failed and notify user
    */
   private async recoverStaleRequests(): Promise<void> {
     const queue = await this.getQueue();
-    let recovered = 0;
-    let failed = 0;
+    const staleRequests = queue.filter((r) => r.status === 'in_progress');
 
-    for (const req of queue) {
-      if (req.status === 'in_progress') {
-        const retries = req.retryCount || 0;
+    if (staleRequests.length === 0) {
+      return;
+    }
 
-        if (retries >= 1) {
-          // Already retried once - give up and apologize
-          logger.warn(`[research] giving up after retry: ${req.question.slice(0, 50)}...`);
-          req.status = 'failed';
-          req.error = 'ResearchFailed: timed out after retry';
-          failed++;
+    let recoveredCount = 0;
+    let failedCount = 0;
 
-          // Send apology if we have a room to notify
-          if (req.roomId) {
-            this.sendDirectMessage(
-              req.roomId,
-              `Research timed out: "${req.question.slice(0, 50)}..."\n\n` +
-                `Retried once but still failed. Try a more specific question or break it into smaller parts.`
-            ).catch((e) => logger.error(`[research] failed to send apology: ${e?.message}`));
-          }
-        } else {
-          // First failure - retry
-          logger.info(`[research] retrying stale request: ${req.question.slice(0, 50)}...`);
-          req.status = 'pending';
-          req.retryCount = retries + 1;
-          req.error = undefined;
-          recovered++;
+    for (const req of staleRequests) {
+      const retryCount = req.retryCount ?? 0;
+      const questionPreview = this.truncateQuestion(req.question, 50);
+
+      if (retryCount >= 1) {
+        // Already retried - mark as permanently failed
+        this.markRequestFailed(req, 'ResearchFailed: exceeded retry limit');
+        failedCount++;
+        logger.warn(`[research] exceeded retries: ${questionPreview}`);
+
+        if (req.roomId) {
+          this.notifyResearchAbandoned(req).catch((e) => {
+            logger.error(`[research] notify failed: ${e?.message || String(e)}`);
+          });
         }
+      } else {
+        // First interruption - queue for retry
+        this.resetRequestForRetry(req);
+        recoveredCount++;
+        logger.info(`[research] queued for retry: ${questionPreview}`);
       }
     }
 
-    if (recovered > 0 || failed > 0) {
-      await this.saveQueue(queue);
-      if (recovered > 0) logger.info(`[research] recovered ${recovered} stale request(s) for retry`);
-      if (failed > 0) logger.info(`[research] failed ${failed} request(s) after max retries`);
+    await this.saveQueue(queue);
+
+    if (recoveredCount > 0) {
+      logger.info(`[research] recovered ${recoveredCount} request(s) for retry`);
     }
+    if (failedCount > 0) {
+      logger.info(`[research] abandoned ${failedCount} request(s) after max retries`);
+    }
+  }
+
+  /**
+   * Mark a request as failed with the given error message.
+   */
+  private markRequestFailed(req: ResearchRequest, error: string): void {
+    req.status = 'failed';
+    req.error = error;
+  }
+
+  /**
+   * Reset a stale request for retry by clearing error and incrementing retry count.
+   */
+  private resetRequestForRetry(req: ResearchRequest): void {
+    req.status = 'pending';
+    req.retryCount = (req.retryCount ?? 0) + 1;
+    req.error = undefined;
+  }
+
+  /**
+   * Truncate question text for logging, preserving word boundaries when possible.
+   */
+  private truncateQuestion(question: string, maxLen: number): string {
+    if (question.length <= maxLen) {
+      return question;
+    }
+    const truncated = question.slice(0, maxLen);
+    const lastSpace = truncated.lastIndexOf(' ');
+    const cutPoint = lastSpace > maxLen * 0.6 ? lastSpace : maxLen;
+    return question.slice(0, cutPoint) + '...';
+  }
+
+  /**
+   * Notify user that research was abandoned after retry failure.
+   * Tone: direct, helpful, not overly apologetic.
+   */
+  private async notifyResearchAbandoned(req: ResearchRequest): Promise<void> {
+    if (!req.roomId) {
+      return;
+    }
+
+    const questionPreview = this.truncateQuestion(req.question, 60);
+    const message =
+      `Research couldn't complete: "${questionPreview}"\n\n` +
+      `This ran into issues twice. A few things that might help:\n` +
+      `- Try a more specific question\n` +
+      `- Break it into smaller parts\n` +
+      `- Check if the repo/file exists`;
+
+    await this.sendDirectMessage(req.roomId, message);
   }
 
   private async research(question: string, conversationContext?: string): Promise<ResearchResult> {
