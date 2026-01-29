@@ -100,24 +100,23 @@ Add manual facts to `facts/` before research:
   source: manual
 ```
 
-### API Facts (Marinade)
+### API Facts
 
-The `facts/marinade-validators/` directory contains API documentation enabling
-the bot to answer questions about Marinade validator operations:
+For projects with public APIs, create fact files documenting endpoints:
 
-| File | Coverage |
-|------|----------|
-| `api-validators.yml` | Validators API: 45+ fields, query params, filtering |
-| `api-bonds.yml` | Validator Bonds API: bonds, cpmpe, protected events |
-| `api-scoring.yml` | SAM scoring: PMPE breakdown, bid penalties |
-| `api-finance.yml` | Finance API: TVL, mSOL price/supply/APY |
-| `marinade-apis.yml` | Overview of all Marinade public APIs |
+```yaml
+# facts/api-reference.yml
+topic: API endpoints
+content: |
+  Base URL: https://api.example.com
 
-Example questions the bot can answer:
-- "How do I query validators by location?"
-- "What is my bond balance?"
-- "How is my SAM score calculated?"
-- "What's the current mSOL APY?"
+  GET /users - List users with pagination
+  GET /users/{id} - Get user by ID
+
+  Query params: limit, offset, sort
+```
+
+The bot can then answer questions about API usage, parameters, and responses.
 
 ## Configuration
 

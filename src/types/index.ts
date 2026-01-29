@@ -77,3 +77,11 @@ export interface ExtendedMessageContent {
   roles?: string[];
   [key: string]: unknown;
 }
+
+// Resolved context from conversationContextProvider
+export interface ResolvedContext {
+  originalMessage: string;
+  resolvedQuestion: string | null;
+  isConfirmation: boolean;
+  resolutionFailed?: boolean;
+}

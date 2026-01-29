@@ -1,15 +1,30 @@
 import type { Provider, IAgentRuntime, Memory, State, ProviderResult } from '@elizaos/core';
 import { logger } from '@elizaos/core';
 
-const SHORT_PATTERNS = /^(yes|yeah|yep|sure|go|do it|please|ok|okay|continue|go ahead|absolutely|definitely|let'?s go)[\s!.]*$/i;
+// Greetings that don't need context resolution
+const GREETING = /^(hi|hello|hey|help|start|thanks|thank you)[\s!.]*$/i;
 
-// Cache to avoid re-resolving same message
+// Words that reference something from context (unresolved references)
+const UNRESOLVED_REF =
+  /\b(that|this|it|they|them|those|these|one|same|previous|above|earlier|before|mentioned|more|again|another|also|too|continue|elaborate|expand|detail|deeper|instead|rather|different|other|like that|unlike|similar|better|worse|repeat|recap|summarize)\b/i;
+
+// Clear questions with explicit subject (don't need resolution)
+const CLEAR_QUESTION = /\b(how|what|where|why|when|which|who)\s+\w{4,}/i;
+
 const resolveCache = new Map<string, { resolved: string | null; ts: number }>();
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX = 50;
 
-function isShortMessage(text: string): boolean {
-  return text.length < 20 && SHORT_PATTERNS.test(text.trim());
+/**
+ * Detect if message needs context resolution from conversation history.
+ * Returns true for short messages or longer messages with unresolved references.
+ */
+function needsContextResolution(text: string): boolean {
+  const t = text.trim();
+  if (GREETING.test(t)) return false;
+  if (t.length < 25) return true;
+  // Longer message with unresolved reference and no clear subject
+  return UNRESOLVED_REF.test(t) && !CLEAR_QUESTION.test(t);
 }
 
 async function resolveFromContext(
@@ -18,13 +33,13 @@ async function resolveFromContext(
 ): Promise<string | null> {
   const memories = await runtime.getMemories({
     roomId: message.roomId,
-    tableName: 'memories',
+    tableName: 'messages',
     count: 10,
     unique: false,
   });
 
   if (memories.length < 2) {
-    logger.debug('[conversationContext] not enough memories for resolution');
+    logger.info(`[context] skip: only ${memories.length} memories`);
     return null;
   }
 
@@ -41,11 +56,9 @@ async function resolveFromContext(
     .join('\n');
 
   if (context.length < 50) {
-    logger.debug('[conversationContext] context too short for resolution');
+    logger.info(`[context] skip: context too short (${context.length} chars)`);
     return null;
   }
-
-  logger.info(`[conversationContext] resolving "${message.content?.text}" from ${memories.length} memories`);
 
   try {
     const resolved = await runtime.generateText(
@@ -53,87 +66,74 @@ async function resolveFromContext(
       { modelType: 'TEXT_SMALL' }
     );
 
-    const resolvedText = resolved?.text?.trim();
+    // Strip XML tags from response (model may wrap in <response> etc)
+    const rawText = resolved?.text?.trim() || '';
+    const resolvedText = rawText.replace(/<[^>]+>/g, '').trim();
     if (resolvedText && resolvedText.length > 10 && resolvedText.length < 500) {
-      logger.info(`[conversationContext] resolved to: "${resolvedText.slice(0, 80)}"`);
+      logger.info(`[context] resolved "${message.content?.text}" -> "${resolvedText.slice(0, 60)}"`);
       return resolvedText;
     }
-
-    logger.warn('[conversationContext] resolution returned invalid result');
+    logger.info(`[context] no valid resolution (len=${resolvedText?.length || 0})`);
     return null;
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    logger.error(`[conversationContext] resolution failed: ${msg}`);
+    logger.warn(`[context] resolution failed: ${error instanceof Error ? error.message : error}`);
     return null;
   }
 }
 
-/**
- * Provider that resolves short confirmation messages (like "yes", "go", "sure")
- * to the full question/request from conversation context.
- *
- * Runs early and stores resolved context in state.data.resolvedContext
- * for other providers and actions to use.
- */
 export const conversationContextProvider: Provider = {
   name: 'conversationContext',
   description: 'Resolves short confirmation messages to full context from conversation history',
 
   get: async (runtime: IAgentRuntime, message: Memory, state: State): Promise<ProviderResult> => {
     const text = message.content?.text?.trim() || '';
+    const needs = needsContextResolution(text);
+    logger.info(`[context] check "${text.slice(0, 30)}" len=${text.length} needs=${needs}`);
 
-    if (!isShortMessage(text)) {
+    if (!needs) {
       return { text: '' };
     }
 
-    // Check cache
     const cacheKey = `${message.roomId}:${text}`;
     const cached = resolveCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
-      logger.debug('[conversationContext] cache hit');
-      if (cached.resolved && state?.data) {
-        state.data.resolvedContext = {
-          originalMessage: text,
-          resolvedQuestion: cached.resolved,
-          isConfirmation: true,
-        };
+      if (state?.data) {
+        state.data.resolvedContext = cached.resolved
+          ? {
+              originalMessage: text,
+              resolvedQuestion: cached.resolved,
+              isConfirmation: true,
+            }
+          : {
+              originalMessage: text,
+              resolvedQuestion: null,
+              isConfirmation: true,
+              resolutionFailed: true,
+            };
       }
       return {
         text: cached.resolved
           ? `## Conversation Context\nUser confirmed: "${cached.resolved}"`
-          : '',
-        data: { resolvedQuestion: cached.resolved },
+          : '## Conversation Context\nShort message without clear context - ask user to clarify.',
+        data: { resolvedQuestion: cached.resolved, resolutionFailed: !cached.resolved },
       };
     }
 
-    // Resolve from conversation history
     const resolved = await resolveFromContext(runtime, message);
 
-    // Cache result
     if (resolveCache.size >= CACHE_MAX) {
       const oldest = resolveCache.keys().next().value;
       if (oldest) resolveCache.delete(oldest);
     }
     resolveCache.set(cacheKey, { resolved, ts: Date.now() });
 
-    // Store in state for other providers/actions
     if (state?.data) {
-      if (resolved) {
-        state.data.resolvedContext = {
-          originalMessage: text,
-          resolvedQuestion: resolved,
-          isConfirmation: true,
-        };
-      } else {
-        // Mark that we tried but failed - prevents research on unresolvable "yes"
-        state.data.resolvedContext = {
-          originalMessage: text,
-          resolvedQuestion: null,
-          isConfirmation: true,
-          resolutionFailed: true,
-        };
-        logger.info('[conversationContext] marked as unresolvable short message');
-      }
+      state.data.resolvedContext = {
+        originalMessage: text,
+        resolvedQuestion: resolved,
+        isConfirmation: true,
+        resolutionFailed: !resolved,
+      };
     }
 
     return {

@@ -1,5 +1,5 @@
 import type { Provider, IAgentRuntime, Memory, State, ProviderResult } from '@elizaos/core';
-import { logger } from '@elizaos/core';
+import type { ResolvedContext } from '../types';
 
 // Per-message cache to avoid repeated searches for the same message
 const resultCache = new Map<string, { result: ProviderResult; ts: number }>();
@@ -47,28 +47,16 @@ export const codebaseContextProvider: Provider = {
 
   get: async (runtime: IAgentRuntime, message: Memory, state: State): Promise<ProviderResult> => {
     // Use resolved context if available (from conversationContextProvider)
-    const resolvedContext = state?.data?.resolvedContext as {
-      originalMessage?: string;
-      resolvedQuestion?: string;
-      isConfirmation?: boolean;
-    } | undefined;
+    const resolvedContext = state?.data?.resolvedContext as ResolvedContext | undefined;
 
     const rawText = message.content?.text || '';
     const text = resolvedContext?.resolvedQuestion || rawText;
     const cacheKey = message.id || text.slice(0, 100);
 
-    if (resolvedContext?.resolvedQuestion) {
-      logger.info(`[CODEBASE_PROVIDER] Using resolved context: "${text.slice(0, 50)}"`);
-    }
-
-    // Return cached result for same message
     const cached = resultCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
-      logger.debug('[CODEBASE_PROVIDER] Cache hit');
       return cached.result;
     }
-
-    logger.info({ text: text.slice(0, 50) }, '[CODEBASE_PROVIDER] Called');
 
     const cacheAndReturn = (result: ProviderResult): ProviderResult => {
       // Evict oldest if full
@@ -80,11 +68,8 @@ export const codebaseContextProvider: Provider = {
       return result;
     };
 
-    // First message / greeting - provide intro
     if (isGreeting(text)) {
-      logger.info('[CODEBASE_PROVIDER] Detected greeting, returning intro');
       const prompts = runtime.character?.settings?.prompts as any;
-      const botName = prompts?.botName || 'CodeHelper';
       const botGreeting = prompts?.botGreeting || 'You are a codebase explorer assistant';
       const research = runtime.character?.settings?.research as any;
       const specialty = research?.githubOrg || null;
@@ -104,9 +89,7 @@ Keep it short and energetic!
       });
     }
 
-    // Not a code question - minimal context
     if (!isCodeQuestion(text)) {
-      logger.info('[CODEBASE_PROVIDER] Not a code question, returning minimal context');
       return cacheAndReturn({
         text: `
 ## Context
@@ -115,9 +98,6 @@ You have access to cloned repositories. If the user asks about code, you can sea
       });
     }
 
-    logger.info('[CODEBASE_PROVIDER] Code question detected');
-
-    // Code question - provide guidance for RESEARCH_NEEDED
     return cacheAndReturn({
       text: `
 ## Code Question Detected
