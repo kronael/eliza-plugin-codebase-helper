@@ -1,6 +1,7 @@
 import type { Provider, IAgentRuntime, Memory, State, ProviderResult } from '@elizaos/core';
 import { logger } from '@elizaos/core';
 import { FactsService, Fact } from '../services/factsService';
+import { ResearchService } from '../services/researchService';
 
 /** High similarity threshold for primary/direct answer facts */
 const HIGH_SIMILARITY = 0.7;
@@ -11,6 +12,33 @@ const MAX_PRIMARY = 3;
 /** Max context facts (related background) */
 const MAX_CONTEXT = 5;
 const MIN_QUERY_LENGTH = 3;
+
+/**
+ * Queue research when facts are insufficient.
+ * Returns true if research was queued.
+ */
+async function queueAutoResearch(
+  runtime: IAgentRuntime,
+  query: string,
+  message: Memory,
+  reason: string
+): Promise<boolean> {
+  const researchService = runtime.getService<ResearchService>('research_processor');
+  if (!researchService) {
+    logger.warn('[knowledge] research service not available for auto-queue');
+    return false;
+  }
+
+  logger.info(`[knowledge] auto-queuing research: ${reason} (query: ${query.slice(0, 50)}...)`);
+
+  await researchService.queueRequest(query, 'auto_knowledge_gap', undefined, {
+    roomId: message.roomId,
+    entityId: message.entityId,
+    worldId: message.worldId,
+  });
+
+  return true;
+}
 
 /**
  * Format facts as XML-wrapped YAML for LLM consumption.
@@ -57,11 +85,13 @@ You should answer based on general knowledge, but be honest about uncertainty.
 
     const factCount = factsService.getFactCount();
     if (factCount === 0) {
+      await queueAutoResearch(runtime, query, message, 'empty knowledge base');
       return {
         text: `
-## Knowledge Status
-No facts loaded yet. Knowledge base is empty.
-If you cannot answer confidently, the RESEARCH_NEEDED action will auto-trigger to gather information.
+## Research Queued
+No facts loaded yet. Research is now running to gather information.
+Acknowledge to user that you're researching and will follow up with findings.
+Do NOT guess or make claims - wait for research results.
 `,
       };
     }
@@ -71,13 +101,15 @@ If you cannot answer confidently, the RESEARCH_NEEDED action will auto-trigger t
       const allFacts = await factsService.search(query, MAX_PRIMARY + MAX_CONTEXT);
 
       if (allFacts.length === 0) {
+        await queueAutoResearch(runtime, query, message, 'no matching facts');
         return {
           text: `
-## Knowledge Gap
-No relevant facts found for this query.
+## Research Queued
+No relevant facts found for this query. Research is now running.
 Total facts available: ${factCount}
 
-The RESEARCH_NEEDED action will auto-trigger to gather information about this topic.
+Acknowledge to user that you're researching and will follow up with findings.
+Do NOT guess or make claims - wait for research results.
 `,
         };
       }
@@ -98,13 +130,15 @@ The RESEARCH_NEEDED action will auto-trigger to gather information about this to
 
       // No high-confidence facts - trigger research
       if (primary.length === 0 && topSimilarity < LOW_SIMILARITY) {
+        await queueAutoResearch(runtime, query, message, `low similarity (${(topSimilarity * 100).toFixed(0)}%)`);
         return {
           text: `
-## Knowledge Gap
-No relevant facts found (best match: ${(topSimilarity * 100).toFixed(0)}%).
+## Research Queued
+No relevant facts found (best match: ${(topSimilarity * 100).toFixed(0)}%). Research is now running.
 Total facts available: ${factCount}
 
-The RESEARCH_NEEDED action will auto-trigger to gather information about this topic.
+Acknowledge to user that you're researching and will follow up with findings.
+Do NOT guess or make claims - wait for research results.
 `,
         };
       }
@@ -130,10 +164,12 @@ ${formatted}
 `;
       }
 
-      // If only context facts (no primary), note lower confidence
+      // If only context facts (no primary), queue research for better answers
       if (primary.length === 0 && context.length > 0) {
+        await queueAutoResearch(runtime, query, message, 'only low-confidence facts');
         result += `
-Note: No high-confidence facts found. The RESEARCH_NEEDED action may auto-trigger for deeper research.
+Note: Only low-confidence facts found. Research is now running for better answers.
+Use these facts cautiously. Acknowledge research is running and you'll follow up.
 `;
       } else {
         result += `

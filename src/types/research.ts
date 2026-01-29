@@ -10,7 +10,7 @@ export type ResearchStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
  * - follow_up: Follow-up research on a previous topic
  * - auto_critique: Automatically triggered to verify unsubstantiated code claims
  */
-export type ResearchTrigger = 'low_similarity' | 'explicit' | 'follow_up' | 'auto_critique';
+export type ResearchTrigger = 'low_similarity' | 'explicit' | 'follow_up' | 'auto_critique' | 'auto_knowledge_gap';
 
 /**
  * Topic categories for research requests
