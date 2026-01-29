@@ -117,19 +117,30 @@ export const conversationContextProvider: Provider = {
     resolveCache.set(cacheKey, { resolved, ts: Date.now() });
 
     // Store in state for other providers/actions
-    if (resolved && state?.data) {
-      state.data.resolvedContext = {
-        originalMessage: text,
-        resolvedQuestion: resolved,
-        isConfirmation: true,
-      };
+    if (state?.data) {
+      if (resolved) {
+        state.data.resolvedContext = {
+          originalMessage: text,
+          resolvedQuestion: resolved,
+          isConfirmation: true,
+        };
+      } else {
+        // Mark that we tried but failed - prevents research on unresolvable "yes"
+        state.data.resolvedContext = {
+          originalMessage: text,
+          resolvedQuestion: null,
+          isConfirmation: true,
+          resolutionFailed: true,
+        };
+        logger.info('[conversationContext] marked as unresolvable short message');
+      }
     }
 
     return {
       text: resolved
         ? `## Conversation Context\nUser confirmed: "${resolved}"`
-        : '',
-      data: { resolvedQuestion: resolved },
+        : '## Conversation Context\nShort message without clear context - ask user to clarify.',
+      data: { resolvedQuestion: resolved, resolutionFailed: !resolved },
     };
   },
 };

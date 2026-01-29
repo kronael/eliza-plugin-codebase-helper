@@ -145,9 +145,17 @@ export const researchNeededAction: Action = {
     // Use resolved context if available (from conversationContextProvider)
     const resolvedContext = state?.data?.resolvedContext as {
       originalMessage?: string;
-      resolvedQuestion?: string;
+      resolvedQuestion?: string | null;
       isConfirmation?: boolean;
+      resolutionFailed?: boolean;
     } | undefined;
+
+    // If short message couldn't be resolved, don't offer research - ask for clarification instead
+    if (resolvedContext?.isConfirmation && resolvedContext?.resolutionFailed) {
+      logger.info('[research] validate: short message unresolvable, skipping research');
+      validateCache.set(cacheKey, { result: false, ts: Date.now() });
+      return false;
+    }
 
     const text = resolvedContext?.resolvedQuestion || rawText;
 
@@ -296,8 +304,9 @@ export const researchNeededAction: Action = {
     // Check for resolved context from conversationContextProvider (highest priority)
     const resolvedContext = state?.data?.resolvedContext as {
       originalMessage?: string;
-      resolvedQuestion?: string;
+      resolvedQuestion?: string | null;
       isConfirmation?: boolean;
+      resolutionFailed?: boolean;
     } | undefined;
 
     if (resolvedContext?.resolvedQuestion) {
