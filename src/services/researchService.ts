@@ -288,11 +288,12 @@ export class ResearchService extends Service {
       let queue = await this.getQueue();
 
       const cleaned = this.cleanup(queue);
+      // Always save after cleanup - status changes need persisting even if length unchanged
+      await this.saveQueue(cleaned);
       if (cleaned.length !== queue.length) {
-        await this.saveQueue(cleaned);
         logger.debug(`cleaned ${queue.length - cleaned.length} old requests`);
-        queue = cleaned;
       }
+      queue = cleaned;
 
       const pending = queue.filter((r) => r.status === 'pending');
       if (pending.length === 0) return;
@@ -311,29 +312,6 @@ export class ResearchService extends Service {
 
           req.status = 'in_progress';
           await this.saveQueue(queue);
-
-          // Notify user that research has started
-          if (req.roomId) {
-            try {
-              const result = await this.runtime.generateText(
-                `You're a code research bot starting to research this question:\n"${req.question.slice(0, 200)}"\n\nWrite a short (1-2 lines) message telling the user what you're about to look into. Be specific about the topic. Conversational, one emoji. Output ONLY the message.`,
-                { modelType: 'TEXT_SMALL' }
-              );
-              let msg = result?.text?.trim()
-                ?.replace(/^\s*<response>\s*/i, '')
-                ?.replace(/\s*<\/response>\s*$/i, '')
-                ?.trim();
-              if (!msg || msg.length < 5) {
-                msg = `🔬 Researching: ${req.question.slice(0, 80)}`;
-              }
-              await this.sendDirectMessage(req.roomId, msg);
-            } catch {
-              await this.sendDirectMessage(
-                req.roomId,
-                `🔬 Researching: ${req.question.slice(0, 80)}`
-              );
-            }
-          }
 
           const progressTimers = this.startProgressUpdates(req);
 
@@ -851,15 +829,14 @@ export class ResearchService extends Service {
 
     const timers: ReturnType<typeof setTimeout>[] = [];
     const intervals = [
-      { ms: 120000, min: 2 },
-      { ms: 300000, min: 5 },
-      { ms: 480000, min: 8 },
+      { ms: 120000, min: 2, expectedTotal: 10 },
+      { ms: 300000, min: 5, expectedTotal: 30 },
     ];
 
-    for (const { ms, min } of intervals) {
+    for (const { ms, min, expectedTotal } of intervals) {
       timers.push(
         setTimeout(() => {
-          this.sendProgressUpdate(req.roomId!, min, req.question).catch((e) =>
+          this.sendProgressUpdate(req.roomId!, min, expectedTotal, req.question).catch((e) =>
             logger.debug('[research] progress update failed:', e?.message || String(e))
           );
         }, ms)
@@ -915,13 +892,28 @@ export class ResearchService extends Service {
 
   private async sendProgressUpdate(
     roomId: string,
-    min: number,
+    minElapsed: number,
+    expectedTotalMin: number,
     question?: string
   ): Promise<void> {
-    const topic = question?.slice(0, 80) || 'the question';
+    const topic = question?.slice(0, 120) || 'the question';
     try {
       const result = await this.runtime.generateText(
-        `You're a code research bot, ${min} minutes into researching: "${topic}". Write a ONE-LINE progress update (max 120 chars). Be creative, varied - can be witty, a dev joke, or just informative. Include one emoji. Never repeat yourself. Output ONLY the message.`,
+        `You're MARINADE ATLAS, an enthusiastic code research bot.
+
+CONTEXT:
+- Researching: "${topic}"
+- Time elapsed: ${minElapsed} minutes
+- Expected total: ~${expectedTotalMin} minutes
+
+Write a brief progress update (1-2 lines, max 150 chars). Include:
+- What you're digging into (be specific to the topic)
+- Set expectations on timing (~${expectedTotalMin} min total)
+- Your personality: high energy, dev humor, one emoji
+
+${minElapsed >= 5 ? 'This is taking longer than usual - acknowledge that but stay positive.' : ''}
+
+Output ONLY the message, no quotes or prefixes.`,
         { modelType: 'TEXT_SMALL' }
       );
       let msg = result?.text?.trim()
@@ -929,11 +921,11 @@ export class ResearchService extends Service {
         ?.replace(/\s*<\/response>\s*$/i, '')
         ?.trim();
       if (!msg || msg.length < 5) {
-        msg = `🔍 still digging (${min} min)...`;
+        msg = `🔍 Still digging into ${topic.slice(0, 50)}... (~${expectedTotalMin} min)`;
       }
       await this.sendDirectMessage(roomId, msg);
     } catch {
-      await this.sendDirectMessage(roomId, `🔍 still researching (${min} min)...`);
+      await this.sendDirectMessage(roomId, `🔍 Still researching (~${expectedTotalMin} min total)...`);
     }
   }
 
