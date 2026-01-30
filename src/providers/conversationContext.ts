@@ -3,13 +3,62 @@ import { logger } from '@elizaos/core';
 
 const SHORT_PATTERNS = /^(yes|yeah|yep|sure|go|do it|please|ok|okay|continue|go ahead|absolutely|definitely|let'?s go)[\s!.]*$/i;
 
+// Patterns indicating unresolved context needing resolution
+const UNRESOLVED_PATTERNS = {
+  // Demonstrative pronouns (when used as objects, not subjects of full questions)
+  pronouns: /\b(research|explain|tell me about|look into|investigate|analyze|check|find|show me|describe)\s+(that|this|it|those|these|them)\b/i,
+
+  // Positional references
+  positional: /\b(the above|the previous|the last one|the first one|what you said|what you mentioned|mentioned earlier|discussed before)\b/i,
+
+  // Continuation/elaboration requests
+  continuation: /^(more|tell me more|go on|continue|elaborate|expand on that|go deeper|keep going|and\?*)[\s!.?]*$/i,
+
+  // Single-word follow-ups (questions about previous context)
+  followUp: /^(why|how|when|where|meaning|example|really|seriously|and|but why|but how)[\s!.?]*$/i,
+
+  // "What/how about" patterns
+  whatAbout: /^(what about|how about|and what about|what of|speaking of|and also)\b/i,
+
+  // Comparison/alternative references
+  comparison: /\b(the other one|another one|the alternative|the second one|option [0-9]|instead of that)\b/i,
+
+  // Short messages ending with unresolved object
+  shortWithPronoun: /^.{0,30}\b(that|this|it)\s*[.?!]*$/i,
+};
+
+/**
+ * Check if text matches any unresolved reference pattern
+ */
+function matchesUnresolvedPattern(text: string): boolean {
+  return Object.values(UNRESOLVED_PATTERNS).some((pattern) => pattern.test(text));
+}
+
 // Cache to avoid re-resolving same message
 const resolveCache = new Map<string, { resolved: string | null; ts: number }>();
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX = 50;
 
-function isShortMessage(text: string): boolean {
+/**
+ * Check if message is a short confirmation (yes, sure, go ahead)
+ */
+function isShortConfirmation(text: string): boolean {
   return text.length < 20 && SHORT_PATTERNS.test(text.trim());
+}
+
+/**
+ * Check if message has unresolved references needing context
+ * e.g., "research that", "tell me about it", "explain the above", "why?", "more"
+ */
+function hasUnresolvedReference(text: string): boolean {
+  return matchesUnresolvedPattern(text);
+}
+
+/**
+ * Check if message needs context resolution
+ */
+function needsContextResolution(text: string): boolean {
+  return isShortConfirmation(text) || hasUnresolvedReference(text);
 }
 
 async function resolveFromContext(
@@ -69,22 +118,25 @@ async function resolveFromContext(
 }
 
 /**
- * Provider that resolves short confirmation messages (like "yes", "go", "sure")
- * to the full question/request from conversation context.
+ * Provider that resolves messages needing context:
+ * - Short confirmations (like "yes", "go", "sure")
+ * - Unresolved references ("research that", "tell me about it", "explain the above")
  *
  * Runs early and stores resolved context in state.data.resolvedContext
  * for other providers and actions to use.
  */
 export const conversationContextProvider: Provider = {
   name: 'conversationContext',
-  description: 'Resolves short confirmation messages to full context from conversation history',
+  description: 'Resolves short confirmations and unresolved references to full context',
 
   get: async (runtime: IAgentRuntime, message: Memory, state: State): Promise<ProviderResult> => {
     const text = message.content?.text?.trim() || '';
 
-    if (!isShortMessage(text)) {
+    if (!needsContextResolution(text)) {
       return { text: '' };
     }
+
+    const isConfirmation = isShortConfirmation(text);
 
     // Check cache
     const cacheKey = `${message.roomId}:${text}`;
@@ -95,7 +147,7 @@ export const conversationContextProvider: Provider = {
         state.data.resolvedContext = {
           originalMessage: text,
           resolvedQuestion: cached.resolved,
-          isConfirmation: true,
+          isConfirmation,
         };
       }
       return {
@@ -122,14 +174,14 @@ export const conversationContextProvider: Provider = {
         state.data.resolvedContext = {
           originalMessage: text,
           resolvedQuestion: resolved,
-          isConfirmation: true,
+          isConfirmation,
         };
       } else {
         // Mark that we tried but failed - prevents research on unresolvable "yes"
         state.data.resolvedContext = {
           originalMessage: text,
           resolvedQuestion: null,
-          isConfirmation: true,
+          isConfirmation,
           resolutionFailed: true,
         };
         logger.info('[conversationContext] marked as unresolvable short message');
