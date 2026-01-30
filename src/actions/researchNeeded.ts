@@ -10,11 +10,13 @@ import { logger } from '@elizaos/core';
 import { ResearchService } from '../services/researchService';
 import { FactsService } from '../services/factsService';
 import { CodebaseService } from '../services/codebaseService';
-import type { ResolvedContext } from '../types';
 
 const MIN_QUESTION_LENGTH = 3;
 const MAX_QUESTION_LENGTH = 5000;
 const HIGH_SIMILARITY_THRESHOLD = 0.7;
+
+const SHORT_AFFIRMATIVE =
+  /^(yes|yeah|yep|sure|go|do it|please|ok|let'?s go|go ahead|absolutely|definitely)[\s!.]*$/i;
 
 // Dedup cache: validate() fires 7+ times per message cycle
 const validateCache = new Map<string, { result: boolean; ts: number }>();
@@ -140,23 +142,32 @@ export const researchNeededAction: Action = {
       return false;
     }
 
-    // Use resolved context if available (set by MESSAGE_RECEIVED handler)
-    const resolvedContext = (message.content as any)?.resolvedContext as
-      | ResolvedContext
-      | undefined;
-    const text = resolvedContext?.resolvedQuestion || rawText;
+    // Use resolved context if available (from conversationContextProvider)
+    const resolvedContext = state?.data?.resolvedContext as {
+      originalMessage?: string;
+      resolvedQuestion?: string | null;
+      isConfirmation?: boolean;
+      resolutionFailed?: boolean;
+    } | undefined;
 
-    // Dedup: validate() fires multiple times per message cycle
-    const cacheKey = text.slice(0, 100);
-
+    // If short message couldn't be resolved, don't offer research - ask for clarification instead
     if (resolvedContext?.isConfirmation && resolvedContext?.resolutionFailed) {
+      logger.info('[research] validate: short message unresolvable, skipping research');
       validateCache.set(cacheKey, { result: false, ts: Date.now() });
       return false;
     }
 
+    const text = resolvedContext?.resolvedQuestion || rawText;
+
+    // Dedup: validate() fires multiple times per message cycle
+    const cacheKey = text.slice(0, 100);
     const cached = validateCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < VALIDATE_CACHE_TTL) {
       return cached.result;
+    }
+
+    if (resolvedContext?.resolvedQuestion) {
+      logger.info(`[research] validate using resolved: "${text.slice(0, 50)}"`);
     }
 
     const lowerText = text.toLowerCase().trim();
@@ -201,10 +212,15 @@ export const researchNeededAction: Action = {
         try {
           const results = await service.search(text, { maxResults: 1 });
           if (results.length === 0) {
+            // External topic + not in local code = FORCE RESEARCH
+            logger.info('[research] external topic detected, forcing research');
             validateCache.set(cacheKey, { result: true, ts: Date.now() });
             return true;
           }
-        } catch {
+        } catch (error) {
+          // Search failed - assume external and trigger research
+          const msg = error instanceof Error ? error.message : String(error);
+          logger.warn(`[research] codebase search failed during validation: ${msg}`);
           validateCache.set(cacheKey, { result: true, ts: Date.now() });
           return true;
         }
@@ -226,26 +242,49 @@ export const researchNeededAction: Action = {
 
     for (const trigger of strongTriggers) {
       if (lowerText.includes(trigger)) {
+        logger.debug(`[research] strong trigger matched: ${trigger}`);
         validateCache.set(cacheKey, { result: true, ts: Date.now() });
         return true;
       }
     }
 
+    // Check if we have relevant facts - auto-trigger if knowledge gap
     const factsService = runtime.getService<FactsService>('facts');
-    if (!factsService || factsService.getFactCount() === 0) {
+    if (!factsService) {
+      logger.debug('[research] facts service not available, triggering research');
       validateCache.set(cacheKey, { result: true, ts: Date.now() });
       return true;
     }
 
+    const factCount = factsService.getFactCount();
+    if (factCount === 0) {
+      logger.debug('[research] no facts loaded, triggering research');
+      validateCache.set(cacheKey, { result: true, ts: Date.now() });
+      return true;
+    }
+
+    // Search for relevant facts
     try {
       const facts = await factsService.search(text, 3);
       const hasGoodFacts =
         facts.length > 0 &&
         facts.some((f) => f.similarity != null && f.similarity > HIGH_SIMILARITY_THRESHOLD);
 
-      validateCache.set(cacheKey, { result: !hasGoodFacts, ts: Date.now() });
-      return !hasGoodFacts;
-    } catch {
+      if (!hasGoodFacts) {
+        const topSim = facts[0]?.similarity ?? 0;
+        logger.debug(
+          `[research] knowledge gap detected (top similarity: ${(topSim * 100).toFixed(0)}%)`
+        );
+        validateCache.set(cacheKey, { result: true, ts: Date.now() });
+        return true;
+      }
+
+      // Have good facts - let LLM answer from knowledge
+      validateCache.set(cacheKey, { result: false, ts: Date.now() });
+      return false;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      logger.warn(`[research] search failed during validation: ${msg}`);
       validateCache.set(cacheKey, { result: true, ts: Date.now() });
       return true;
     }
@@ -259,33 +298,116 @@ export const researchNeededAction: Action = {
     callback?: HandlerCallback,
     responses?: Memory[]
   ): Promise<ActionResult> => {
-    // Use resolved context if available (set by MESSAGE_RECEIVED handler)
-    const resolvedContext = (message.content as any)?.resolvedContext as
-      | ResolvedContext
-      | undefined;
+    logger.info('[research] HANDLER CALLED - starting research action');
+    logger.info(`[research] message text: "${message.content?.text?.slice(0, 100)}"`);
 
+    // Check for resolved context from conversationContextProvider (highest priority)
+    const resolvedContext = state?.data?.resolvedContext as {
+      originalMessage?: string;
+      resolvedQuestion?: string | null;
+      isConfirmation?: boolean;
+      resolutionFailed?: boolean;
+    } | undefined;
+
+    if (resolvedContext?.resolvedQuestion) {
+      logger.info(`[research] using pre-resolved context: "${resolvedContext.resolvedQuestion.slice(0, 80)}"`);
+    }
+
+    // Extract research_question from LLM response if available
     const llmResponse = responses?.[0]?.content;
     const llmResearchQuestion = typeof llmResponse?.research_question === 'string'
       ? llmResponse.research_question.trim()
       : null;
 
+    if (llmResearchQuestion && llmResearchQuestion.length > 10) {
+      logger.info(`[research] using LLM-formulated question: "${llmResearchQuestion.slice(0, 80)}"`);
+    }
+
+    // Priority: 1) LLM research_question, 2) resolved context, 3) raw message
     const rawText = message.content?.text;
     const questionSource = llmResearchQuestion || resolvedContext?.resolvedQuestion || rawText;
     const validation = validateQuestion(questionSource);
     if (!validation.valid) {
-      return { success: false, error: validation.error || 'Invalid question' };
+      logger.debug(`[research] validation failed: ${validation.error}`);
+      return {
+        success: false,
+        error: validation.error || 'Invalid question',
+      };
     }
 
-    const question = validation.question;
-    logger.info(`[research] question: "${question.slice(0, 80)}"`);
+    let question = validation.question;
 
+    // Only do manual resolution if we don't have resolved context or LLM question
+    const needsManualResolution = !llmResearchQuestion && !resolvedContext?.resolvedQuestion &&
+      question.length < 20 && SHORT_AFFIRMATIVE.test(question);
+    logger.info(`[research] needs manual resolution: ${needsManualResolution} (llmQ=${!!llmResearchQuestion}, resolved=${!!resolvedContext?.resolvedQuestion}, len=${question.length})`);
+
+    if (needsManualResolution) {
+      const memories = await runtime.getMemories({
+        roomId: message.roomId,
+        tableName: 'memories',
+        count: 10,
+        unique: false,
+      });
+      logger.info(`[research] got ${memories.length} memories for context resolution`);
+
+      // Get recent conversation (both user and bot messages)
+      const recentMessages = memories
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .slice(0, 6);
+
+      // Build conversation context
+      const conversationContext = recentMessages
+        .reverse()
+        .map(m => {
+          const role = m.agentId === runtime.agentId ? 'Bot' : 'User';
+          return `${role}: ${m.content?.text?.slice(0, 300) || ''}`;
+        })
+        .join('\n');
+
+      logger.info(`[research] context length: ${conversationContext.length}`);
+
+      if (conversationContext.length > 50) {
+        const resolved = await runtime.generateText(
+          `Given this conversation:\n\n${conversationContext}\n\nThe user just said "${question}" to confirm they want research.\n\nFormulate a specific, focused research question based on the conversation context. Output ONLY the question, nothing else.`,
+          { modelType: 'TEXT_SMALL' }
+        );
+        const resolvedText = resolved?.text?.trim();
+        logger.info(`[research] generateText returned: "${resolvedText?.slice(0, 80) || 'null'}"`);
+        if (resolvedText && resolvedText.length > 10) {
+          question = resolvedText;
+          logger.info(
+            `[research] resolved from context to: "${question.slice(0, 80)}"`
+          );
+        }
+      } else {
+        logger.warn(`[research] context too short (${conversationContext.length}), cannot resolve`);
+      }
+    }
+
+    // Inform user what's being researched (especially after resolution)
+    const originalText = message.content?.text?.trim() || '';
+    if (question !== originalText && callback) {
+      await callback({
+        text: `🔍 Researching: *${question.slice(0, 120)}*`,
+        action: 'RESEARCH_NEEDED',
+      });
+    }
+
+    logger.info(`[research] validated question: "${question.slice(0, 100)}"`);
+
+    // Check if clarification needed
     const clarificationCheck = needsClarification(question);
     if (clarificationCheck.needs && clarificationCheck.questions) {
       const questionsText = clarificationCheck.questions.map((q, i) => `${i + 1}. ${q}`).join('\n');
+
+      logger.info('[research] clarification needed, asking user');
       await callback?.({
-        text: `To make this most helpful, quick questions:\n\n${questionsText}\n\nJust answer briefly and I'll start the deep dive.`,
+        text: `I'll research that for you! To make this most helpful, quick questions:\n\n${questionsText}\n\nJust answer briefly and I'll start the deep dive.`,
         action: 'RESEARCH_NEEDED',
       });
+
+      // Don't queue yet - wait for clarification
       return {
         success: true,
         text: 'Clarification requested',
@@ -293,29 +415,12 @@ export const researchNeededAction: Action = {
       };
     }
 
-    // Generate LLM start message
-    const generateStartMessage = async (): Promise<string> => {
-      try {
-        const result = await runtime.generateText(
-          `You're MARINADE ATLAS, an enthusiastic code research bot starting to research:
-"${question.slice(0, 150)}"
-
-Write a short (1-2 lines) message telling the user you're starting the research. Be specific about what you'll look into. High energy, one emoji, dev-friendly tone.
-
-Output ONLY the message, no quotes.`,
-          { modelType: 'TEXT_SMALL' }
-        );
-        let msg = result?.text?.trim()
-          ?.replace(/^\s*<response>\s*/i, '')
-          ?.replace(/\s*<\/response>\s*$/i, '')
-          ?.trim();
-        if (msg && msg.length >= 5) return msg;
-      } catch { /* fall through */ }
-      return `🔬 Diving into: ${question.slice(0, 80)}`;
-    };
-
+    // Get research service
+    logger.info('[research] getting research_processor service...');
     const researchService = runtime.getService<ResearchService>('research_processor');
     if (!researchService) {
+      logger.warn('[research] service not available, falling back to direct queue');
+      // Fall back to utility function if service not available
       const { queueResearch } = await import('../utils/research_utils');
       try {
         const request = await queueResearch(runtime, question, 'explicit', undefined, {
@@ -324,54 +429,74 @@ Output ONLY the message, no quotes.`,
           worldId: message.worldId,
         });
 
-        // Send LLM-generated start acknowledgment
-        if (callback) {
-          const startMsg = await generateStartMessage();
-          await callback({ text: startMsg, action: 'RESEARCH_NEEDED' });
-        }
+        // Don't send message - LLM already generated response when deciding to use this action
+        logger.info('[research] research queued (fallback path), LLM already notified user');
 
         return {
           success: true,
           text: 'Research started',
-          values: { requestId: request.id, topic: request.topic },
+          values: {
+            requestId: request.id,
+            topic: request.topic,
+          },
           data: { request },
         };
       } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        logger.error(`[research] queue failed: ${msg}`);
-        return { success: false, error: msg };
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        logger.error(`[research] failed to queue: ${errorMessage}`);
+        // Don't expose technical error to user
+        return {
+          success: false,
+          error: errorMessage,
+        };
       }
     }
 
+    // Use service to queue request with validation
     try {
+      logger.info(`[research] calling queueRequest with question: "${question.slice(0, 50)}"`);
+      logger.info(`[research] context: roomId=${message.roomId}, entityId=${message.entityId}`);
+
       const request = await researchService.queueRequest(question, 'explicit', undefined, {
         roomId: message.roomId,
         entityId: message.entityId,
         worldId: message.worldId,
       });
 
+      logger.info(
+        `[research] queueRequest returned: ${request ? `id=${request.id}, status=${request.status}` : 'null'}`
+      );
+
       if (!request) {
-        return { success: false, error: 'Failed to queue research request' };
+        logger.warn('[research] failed to queue request');
+        // Don't send error to user - just silently fail
+        return {
+          success: false,
+          error: 'Failed to queue research request',
+        };
       }
 
-      logger.info(`[research] queued id=${request.id}`);
+      // Don't send message - LLM already generated response when deciding to use this action
+      logger.info('[research] research queued, LLM already notified user');
 
-      // Send LLM-generated start acknowledgment
-      if (callback) {
-        const startMsg = await generateStartMessage();
-        await callback({ text: startMsg, action: 'RESEARCH_NEEDED' });
-      }
-
+      logger.info(`[research] returning success, requestId=${request.id}`);
       return {
         success: true,
         text: 'Research started',
-        values: { requestId: request.id, topic: request.topic },
+        values: {
+          requestId: request.id,
+          topic: request.topic,
+        },
         data: { request },
       };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      logger.error(`[research] queue failed: ${msg}`);
-      return { success: false, error: msg };
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      logger.error(`[research] failed to queue via service: ${errorMessage}`);
+      // Don't expose technical error to user
+      return {
+        success: false,
+        error: errorMessage,
+      };
     }
   },
 

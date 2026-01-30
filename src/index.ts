@@ -53,28 +53,6 @@ const events: PluginEvents = {
         'MESSAGE_RECEIVED'
       );
 
-      // Run context resolution before message handling (provider isn't called by default)
-      try {
-        const state = { values: {}, data: {}, text: '' };
-        const result = await conversationContextProvider.get(runtime, message, state);
-        if (result.data?.resolvedQuestion) {
-          // Store in message content for action to access
-          (message.content as any).resolvedContext = {
-            originalMessage: message.content?.text,
-            resolvedQuestion: result.data.resolvedQuestion,
-            isConfirmation: true,
-          };
-        } else if (result.data?.resolutionFailed) {
-          (message.content as any).resolvedContext = {
-            originalMessage: message.content?.text,
-            isConfirmation: true,
-            resolutionFailed: true,
-          };
-        }
-      } catch (error) {
-        logger.warn({ error }, 'Context resolution failed');
-      }
-
       try {
         await runtime.messageService?.handleMessage(runtime, message, callback);
       } catch (error) {
@@ -138,7 +116,7 @@ export const evangelistPlugin: Plugin = {
   ],
 
   providers: [
-    // conversationContextProvider called directly in MESSAGE_RECEIVED handler
+    conversationContextProvider,  // Must run first to resolve short messages
     sessionGuardProvider,
     knowledgeContextProvider,
     codebaseContextProvider,
