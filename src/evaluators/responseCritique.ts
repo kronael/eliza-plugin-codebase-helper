@@ -50,15 +50,26 @@ export const responseCritiqueEvaluator: Evaluator = {
 
     // Check if response makes claims about code
     const makesCodeClaims = CODE_CLAIM_PATTERNS.some((p) => p.test(responseText));
-    if (!makesCodeClaims) return;
+    if (!makesCodeClaims) {
+      logger.debug('[critique] no code claims detected, skipping');
+      return;
+    }
+
+    logger.debug('[critique] checking response with code claims');
 
     // Check if already expressing uncertainty
     const expressesUncertainty = UNCERTAINTY_PATTERNS.some((p) => p.test(responseText));
-    if (expressesUncertainty) return;
+    if (expressesUncertainty) {
+      logger.debug('[critique] expresses uncertainty, acceptable');
+      return;
+    }
 
     // Check if citing evidence
     const citesEvidence = EVIDENCE_PATTERNS.some((p) => p.test(responseText));
-    if (citesEvidence) return;
+    if (citesEvidence) {
+      logger.debug('[critique] cites evidence, verified ✓');
+      return;
+    }
 
     // RED FLAG: Claims about code without evidence
     logger.warn('[critique] response makes unverified code claims');
