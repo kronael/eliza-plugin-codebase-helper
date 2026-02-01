@@ -1,6 +1,6 @@
 import { Service, logger } from '@elizaos/core';
 import type { IAgentRuntime } from '@elizaos/core';
-import type { ResearchRequest, ResearchResult } from '../types/research';
+import type { ResearchRequest, ResearchResult, VerificationResult, VerifiedFinding } from '../types/research';
 import { extractTopic } from '../utils/research_utils';
 import { FactsService } from './factsService';
 
@@ -9,6 +9,7 @@ import { FactsService } from './factsService';
 interface ClaudeCodeService {
   research(prompt: string, options: {
     cwd?: string;
+    model?: 'sonnet' | 'opus' | 'haiku';
     allowedTools?: string;
     disallowedTools?: string;
     timeout?: number;
@@ -545,6 +546,7 @@ export class ResearchService extends Service {
       logger.debug('[research] using ClaudeCodeService');
       const result = await claudeService.research(promptWithDirs, {
         cwd: this.codebaseRoot,
+        model: 'opus', // Use Opus for initial research
         allowedTools: ALLOWED_TOOLS,
         disallowedTools: DISALLOWED_TOOLS,
         timeout: TIMEOUT,
@@ -711,6 +713,178 @@ export class ResearchService extends Service {
     };
   }
 
+  /**
+   * Verify findings against the actual codebase using an independent LLM.
+   * Processes findings in batches to balance accuracy and performance.
+   */
+  private async verifyFindings(
+    findings: string[],
+    sources: string[],
+    topic: string
+  ): Promise<VerificationResult> {
+    const startTime = Date.now();
+
+    // Check if verification is enabled in settings
+    const researchSettings = this.runtime.character?.settings?.research as any;
+    const enableVerification = researchSettings?.enableFactVerification ?? true;
+
+    if (!enableVerification) {
+      logger.debug('[research] fact verification disabled, accepting all findings');
+      return {
+        verified: findings,
+        rejected: [],
+        verificationTime: 0,
+      };
+    }
+
+    const batchSize = researchSettings?.verificationBatchSize ?? 10;
+    const allVerified: string[] = [];
+    const allRejected: VerifiedFinding[] = [];
+
+    // Process findings in batches
+    for (let i = 0; i < findings.length; i += batchSize) {
+      const batch = findings.slice(i, i + batchSize);
+      const batchNum = Math.floor(i / batchSize) + 1;
+      const totalBatches = Math.ceil(findings.length / batchSize);
+
+      logger.debug(`[research] verifying batch ${batchNum}/${totalBatches} (${batch.length} findings)`);
+
+      const prompt = this.buildVerificationPrompt(batch, sources, topic);
+
+      try {
+        // Use ClaudeCodeService with Sonnet model for verification
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const claudeService = this.runtime.getService('claude_code') as any;
+
+        if (!claudeService?.research) {
+          logger.warn('[research] ClaudeCodeService not available, skipping verification');
+          allVerified.push(...batch);
+          continue;
+        }
+
+        const result = await claudeService.research(prompt, {
+          cwd: this.codebaseRoot,
+          model: 'sonnet', // Use Sonnet for verification
+          allowedTools: ALLOWED_TOOLS,
+          disallowedTools: DISALLOWED_TOOLS,
+          timeout: 60000, // 1 minute per batch
+        });
+
+        if (result.exitCode !== 0) {
+          logger.warn('[research] verification failed, accepting batch by default');
+          allVerified.push(...batch);
+          continue;
+        }
+
+        const parsed = this.parseVerificationOutput(result.output, batch);
+        allVerified.push(...parsed.verified);
+        allRejected.push(...parsed.rejected);
+
+        logger.debug(`[research] batch ${batchNum}: ${parsed.verified.length} verified, ${parsed.rejected.length} rejected`);
+      } catch (error) {
+        const msg = (error as Error)?.message || String(error);
+        logger.warn(`[research] verification error: ${msg}, accepting batch by default`);
+        allVerified.push(...batch);
+      }
+    }
+
+    const verificationTime = Date.now() - startTime;
+    logger.info(`[research] verification complete: ${allVerified.length}/${findings.length} verified (${verificationTime}ms)`);
+
+    return {
+      verified: allVerified,
+      rejected: allRejected,
+      verificationTime,
+    };
+  }
+
+  /**
+   * Build the verification prompt for a batch of findings
+   */
+  private buildVerificationPrompt(findings: string[], sources: string[], topic: string): string {
+    const findingsList = findings.map((f, i) => `${i + 1}. ${f}`).join('\n\n');
+    const sourcesList = sources.length > 0 ? sources.map(s => `- ${s}`).join('\n') : 'No specific sources provided';
+
+    return `You are verifying research findings against the actual codebase.
+
+TOPIC: ${topic}
+
+FINDINGS TO VERIFY:
+${findingsList}
+
+SOURCES FROM RESEARCH:
+${sourcesList}
+
+TASK:
+For each finding, check if it is supported by actual code you can read in the codebase.
+
+Verification criteria:
+1. Can you find code that supports this claim?
+2. Are any file:line references accurate?
+3. Are claimed behaviors/values correct?
+
+For each finding, respond with ONE of:
+- VERIFIED <number>: <brief reason>
+- REJECTED <number>: <reason why it cannot be verified>
+
+Be strict: only verify claims you can directly confirm by reading actual code.
+If you cannot find evidence, mark it REJECTED.
+
+Respond with ONLY the verification list, no other text.`;
+  }
+
+  /**
+   * Parse verification output into verified/rejected lists
+   */
+  private parseVerificationOutput(output: string, originalFindings: string[]): {
+    verified: string[];
+    rejected: VerifiedFinding[];
+  } {
+    const verified: string[] = [];
+    const rejected: VerifiedFinding[] = [];
+
+    const lines = output.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+
+    for (const line of lines) {
+      const verifiedMatch = line.match(/^VERIFIED\s+(\d+):\s*(.*)$/i);
+      const rejectedMatch = line.match(/^REJECTED\s+(\d+):\s*(.*)$/i);
+
+      if (verifiedMatch) {
+        const idx = parseInt(verifiedMatch[1]) - 1;
+        if (idx >= 0 && idx < originalFindings.length) {
+          verified.push(originalFindings[idx]);
+        }
+      } else if (rejectedMatch) {
+        const idx = parseInt(rejectedMatch[1]) - 1;
+        const reason = rejectedMatch[2] || 'Could not verify against codebase';
+        if (idx >= 0 && idx < originalFindings.length) {
+          rejected.push({
+            text: originalFindings[idx],
+            verified: false,
+            confidence: 'low',
+            reason,
+          });
+        }
+      }
+    }
+
+    // If parsing failed completely, accept all by default (fail-open)
+    if (verified.length === 0 && rejected.length === 0) {
+      logger.warn('[research] verification parsing failed, accepting all findings');
+      return { verified: [...originalFindings], rejected: [] };
+    }
+
+    // Any findings not explicitly verified or rejected get accepted by default
+    const processed = new Set([...verified, ...rejected.map(r => r.text)]);
+    for (const finding of originalFindings) {
+      if (!processed.has(finding)) {
+        verified.push(finding);
+      }
+    }
+
+    return { verified, rejected };
+  }
+
   private async storeFact(req: ResearchRequest, comprehensive: string): Promise<void> {
     const factsService = this.runtime.getService<FactsService>('facts');
     if (!factsService) {
@@ -731,9 +905,34 @@ export class ResearchService extends Service {
       return;
     }
 
-    const savedPath = await factsService.saveFact(req.topic, findings);
+    // NEW: Verify findings before saving
+    const verificationResult = await this.verifyFindings(
+      findings,
+      req.result?.sources || [],
+      req.topic
+    );
+
+    logger.info(`[research] verified ${verificationResult.verified.length}/${findings.length} findings`);
+
+    if (verificationResult.rejected.length > 0) {
+      logger.warn(`[research] rejected ${verificationResult.rejected.length} unverified claims`);
+      // Save rejected findings separately for audit
+      await factsService.saveRejected(req.topic, verificationResult.rejected);
+    }
+
+    // Check re-research threshold
+    const rejectionRate = verificationResult.rejected.length / findings.length;
+    const reresearchThreshold = (this.runtime.character?.settings?.research as any)?.reresearchOnHighRejection ?? 0.5;
+
+    if (rejectionRate > reresearchThreshold && findings.length > 5) {
+      logger.warn(`[research] high rejection rate (${(rejectionRate * 100).toFixed(0)}%), consider re-research`);
+      // TODO: Queue automatic re-research with updated prompt
+    }
+
+    // Save only verified facts
+    const savedPath = await factsService.saveFact(req.topic, verificationResult.verified);
     if (savedPath) {
-      logger.debug(`[research] saved ${findings.length} findings for "${req.topic}"`);
+      logger.debug(`[research] saved ${verificationResult.verified.length} verified findings for "${req.topic}"`);
     }
   }
 

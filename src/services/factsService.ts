@@ -3,6 +3,7 @@ import type { IAgentRuntime } from '@elizaos/core';
 import { readdir, readFile, writeFile, mkdir } from 'fs/promises';
 import { join, extname } from 'path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import type { VerifiedFinding } from '../types/research';
 
 /** Minimum text length to be considered a valid fact */
 const MIN_FACT_LENGTH = 10;
@@ -66,6 +67,11 @@ export class FactsService extends Service {
       for (const entry of entries) {
         const fullPath = join(dir, entry.name);
         if (entry.isDirectory()) {
+          // Skip rejected directory - those facts should NOT be loaded into search
+          if (entry.name === 'rejected') {
+            logger.debug('[facts] skipping rejected directory');
+            continue;
+          }
           await this.loadDirectory(fullPath);
         } else if (['.yml', '.yaml'].includes(extname(entry.name).toLowerCase())) {
           await this.loadFile(fullPath);
@@ -406,6 +412,45 @@ export class FactsService extends Service {
     this.facts.push(...newFacts);
 
     logger.info(`[facts] saved ${newFacts.length} facts to ${filePath}`);
+    return filePath;
+  }
+
+  /**
+   * Save rejected findings for audit purposes.
+   * These are NOT loaded into the facts search/embedding system.
+   */
+  async saveRejected(topic: string, rejectedFindings: VerifiedFinding[]): Promise<string> {
+    if (rejectedFindings.length === 0) {
+      return '';
+    }
+
+    const safeTopic = topic
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 50);
+
+    const finalTopic = safeTopic.length > 0 ? safeTopic : 'unknown';
+
+    const rejectedDir = join(this.factsDir, 'rejected');
+    await mkdir(rejectedDir, { recursive: true });
+
+    const filePath = join(rejectedDir, `${finalTopic}.yml`);
+
+    const data = {
+      topic,
+      rejected_at: new Date().toISOString(),
+      count: rejectedFindings.length,
+      findings: rejectedFindings.map(f => ({
+        text: f.text,
+        reason: f.reason,
+        confidence: f.confidence,
+      })),
+    };
+
+    await writeFile(filePath, stringifyYaml(data), 'utf-8');
+
+    logger.info(`[facts] saved ${rejectedFindings.length} rejected findings to ${filePath}`);
     return filePath;
   }
 

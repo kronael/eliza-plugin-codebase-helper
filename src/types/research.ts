@@ -139,3 +139,36 @@ export function isResearchResult(value: unknown): value is ResearchResult {
     typeof obj.completedAt === 'string'
   );
 }
+
+/**
+ * Confidence level for fact verification
+ */
+export type VerificationConfidence = 'high' | 'medium' | 'low';
+
+/**
+ * A finding that has been verified against the codebase
+ */
+export interface VerifiedFinding {
+  /** The fact text */
+  text: string;
+  /** Whether the finding passed verification */
+  verified: boolean;
+  /** Confidence level of the verification */
+  confidence: VerificationConfidence;
+  /** Reason for rejection if not verified */
+  reason?: string;
+  /** Supporting file:line references if verified */
+  evidence?: string[];
+}
+
+/**
+ * Result of the fact verification process
+ */
+export interface VerificationResult {
+  /** Findings that passed verification */
+  verified: string[];
+  /** Findings that failed verification with reasons */
+  rejected: VerifiedFinding[];
+  /** Time spent on verification (ms) */
+  verificationTime: number;
+}
