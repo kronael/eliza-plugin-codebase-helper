@@ -265,10 +265,14 @@ export const researchNeededAction: Action = {
 
     // Search for relevant facts
     try {
+      // Get threshold from character settings with default fallback
+      const researchSettings = runtime.character?.settings?.research as any;
+      const highSimThreshold = researchSettings?.knowledgeGapThreshold ?? HIGH_SIMILARITY_THRESHOLD;
+
       const facts = await factsService.search(text, 3);
       const hasGoodFacts =
         facts.length > 0 &&
-        facts.some((f) => f.similarity != null && f.similarity > HIGH_SIMILARITY_THRESHOLD);
+        facts.some((f) => f.similarity != null && f.similarity > highSimThreshold);
 
       if (!hasGoodFacts) {
         const topSim = facts[0]?.similarity ?? 0;

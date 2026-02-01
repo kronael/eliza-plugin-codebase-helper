@@ -289,7 +289,6 @@ export class FactsService extends Service {
     if (needsEmbedding.length === 0) return;
 
     this.embeddingInProgress = true;
-    logger.info(`[facts] generating embeddings for ${needsEmbedding.length} facts`);
 
     let generated = 0;
     let failed = 0;
@@ -298,6 +297,12 @@ export class FactsService extends Service {
       // Process in batches to avoid overwhelming the model
       for (let i = 0; i < needsEmbedding.length; i += EMBEDDING_BATCH_SIZE) {
         const batch = needsEmbedding.slice(i, i + EMBEDDING_BATCH_SIZE);
+        const batchNum = Math.floor(i / EMBEDDING_BATCH_SIZE) + 1;
+        const totalBatches = Math.ceil(needsEmbedding.length / EMBEDDING_BATCH_SIZE);
+
+        logger.info(
+          `[facts] generating embeddings (batch ${batchNum}/${totalBatches}: ${batch.length} facts)`
+        );
 
         await Promise.all(
           batch.map(async (fact) => {
@@ -309,6 +314,10 @@ export class FactsService extends Service {
               failed++;
             }
           })
+        );
+
+        logger.debug(
+          `[facts] batch ${batchNum}/${totalBatches} complete (${generated}/${needsEmbedding.length} total)`
         );
       }
 

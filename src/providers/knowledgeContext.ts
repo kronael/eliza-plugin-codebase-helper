@@ -14,6 +14,17 @@ const MAX_CONTEXT = 5;
 const MIN_QUERY_LENGTH = 3;
 
 /**
+ * Get similarity thresholds from character settings with fallback to defaults.
+ */
+function getSimilarityThresholds(runtime: IAgentRuntime): { high: number; low: number } {
+  const researchSettings = runtime.character?.settings?.research as any;
+  return {
+    high: researchSettings?.knowledgeGapThreshold ?? HIGH_SIMILARITY,
+    low: researchSettings?.contextSimilarityThreshold ?? LOW_SIMILARITY,
+  };
+}
+
+/**
  * Queue research when facts are insufficient.
  * Returns true if research was queued.
  */
@@ -65,6 +76,8 @@ export const knowledgeContextProvider: Provider = {
   dynamic: true,
 
   get: async (runtime: IAgentRuntime, message: Memory, _state: State): Promise<ProviderResult> => {
+    const thresholds = getSimilarityThresholds(runtime);
+
     const query = message.content?.text?.trim();
     if (!query || query.length < MIN_QUERY_LENGTH) {
       logger.debug('[knowledge] query too short, skipping search');
@@ -116,20 +129,20 @@ Do NOT guess or make claims - wait for research results.
 
       // Split into primary (high similarity) and context (lower similarity)
       const primary = allFacts
-        .filter((f) => f.similarity != null && f.similarity >= HIGH_SIMILARITY)
+        .filter((f) => f.similarity != null && f.similarity >= thresholds.high)
         .slice(0, MAX_PRIMARY);
 
       const context = allFacts
         .filter(
           (f) =>
-            f.similarity != null && f.similarity >= LOW_SIMILARITY && f.similarity < HIGH_SIMILARITY
+            f.similarity != null && f.similarity >= thresholds.low && f.similarity < thresholds.high
         )
         .slice(0, MAX_CONTEXT);
 
       const topSimilarity = allFacts[0]?.similarity ?? 0;
 
       // No high-confidence facts - trigger research
-      if (primary.length === 0 && topSimilarity < LOW_SIMILARITY) {
+      if (primary.length === 0 && topSimilarity < thresholds.low) {
         await queueAutoResearch(runtime, query, message, `low similarity (${(topSimilarity * 100).toFixed(0)}%)`);
         return {
           text: `
@@ -158,7 +171,7 @@ ${formatted}
       if (context.length > 0) {
         const formatted = formatFactsXml(context, factsService);
         result += `
-## Related Context (${LOW_SIMILARITY * 100}-${HIGH_SIMILARITY * 100}% match)
+## Related Context (${thresholds.low * 100}-${thresholds.high * 100}% match)
 
 ${formatted}
 `;
