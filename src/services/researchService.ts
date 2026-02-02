@@ -136,12 +136,23 @@ QUESTION: {{QUESTION}}
 ${contextSection}
 # Workspace
 
-- **{{CODEBASE_DIR}}**: Persistent storage for git clones (check here first before cloning)
+- **{{CODEBASE_DIR}}**: Persistent storage for git clones
 - **Current dir**: {{CODEBASE_ROOT}} (the bot's codebase)
+
+# Known Repositories
+
+The following repos should be cloned to {{CODEBASE_DIR}}:
+
+${knownRepos}
+
+**IMPORTANT**: If {{CODEBASE_DIR}} is empty or missing repos:
+1. Use Bash tool to clone missing repos: \`cd {{CODEBASE_DIR}} && git clone https://github.com/${githubOrg}/<repo>\`
+2. After cloning, search the repos to answer the question
+3. Don't just report repos are missing - clone them first, then research
 
 # Time constraint
 
-You have 10 minutes. Prioritize: check existing clones first, only clone if needed, answer quickly.
+You have 10 minutes. Clone missing repos FIRST, then research.
 If you cannot find the answer, keep it short - don't over-explain failure.
 
 # Git history
@@ -1315,8 +1326,32 @@ Output ONLY the message, no quotes or prefixes.`,
     // Use the parsed answer if available, otherwise use comprehensive findings
     const findings = answer !== 'research complete, see findings' ? answer : comprehensive;
 
+    // Determine if this is a follow-up or initial research response
+    const isFollowUp = !!req.conversationContext && req.conversationContext.trim().length > 0;
+
     // Build prompt to generate a natural response in bot's personality
-    const prompt = `You are ${this.runtime.character.name}, an enthusiastic code evangelist.
+    const prompt = isFollowUp
+      ? `You are ${this.runtime.character.name}, an enthusiastic code evangelist.
+
+# Previous Conversation
+${req.conversationContext}
+
+You previously told the user you would research their question: "${req.question}"
+
+After conducting deep research, you found these results:
+
+${findings}
+
+${sources.length > 0 ? `\nSources explored:\n${sources.join('\n')}` : ''}
+
+Now provide a follow-up message that:
+1. Acknowledges this is the research result you promised (use transitions like "Found it!", "Here's what I discovered:", "After digging through the code...")
+2. Delivers the findings clearly with specific file:line references
+3. Explains what you found in the actual code
+4. Maintains your energetic, thorough personality
+
+This is a FOLLOW-UP message continuing the conversation above. Make it feel connected, not like a fresh response.`
+      : `You are ${this.runtime.character.name}, an enthusiastic code evangelist.
 
 A user asked: "${req.question}"
 
