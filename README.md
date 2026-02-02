@@ -76,7 +76,8 @@ Research has restricted tool access (security):
 ## Facts System
 
 YAML-based knowledge store in `facts/` directory. Git-trackable, loaded at
-startup, searchable via embeddings.
+startup, searchable via embeddings. Facts are automatically verified against
+the codebase before being saved.
 
 ### Structure
 
@@ -84,10 +85,23 @@ startup, searchable via embeddings.
 # facts/research/liquid-staking.yml
 topic: liquid staking
 researched_at: 2024-01-15T10:30:00Z
+verification:
+  verified_at: 2024-01-15T10:32:15Z
+  model: sonnet
+  status: verified
+  confidence: high
+  verified_count: 8
+  rejected_count: 2
+  notes: |-
+    Verified 8/10 findings against codebase.
+    Rejected 2 claims (no supporting code found).
 findings:
   - "mSOL is the liquid staking token representing staked SOL"
   - "Stake accounts are delegated to validators selected by the algorithm"
 ```
+
+Facts are loaded as summaries in context (~8-12 lines per fact) for efficiency.
+The bot can read full facts on demand using the path reference shown in summaries.
 
 ### Seed Facts
 
@@ -131,6 +145,10 @@ The bot can then answer questions about API usage, parameters, and responses.
 | `research.externalKeywords` | Terms triggering research |
 | `research.conversationHistoryCount` | Messages to include (default: 15) |
 | `research.conversationHistoryMaxChars` | Context char limit (default: 2000) |
+| `research.enableFactVerification` | Verify facts before saving (default: true) |
+| `research.verificationBatchSize` | Facts per verification batch (default: 10) |
+| `research.knowledgeGapThreshold` | High similarity threshold (default: 0.7) |
+| `research.contextSimilarityThreshold` | Low similarity threshold (default: 0.4) |
 | `restrictToSessions` | Require "I need help" to respond |
 | `masterUsers` | Usernames for admin notifications |
 

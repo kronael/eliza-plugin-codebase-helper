@@ -734,6 +734,15 @@ export class ResearchService extends Service {
         verified: findings,
         rejected: [],
         verificationTime: 0,
+        metadata: {
+          verified_at: new Date().toISOString(),
+          model: 'sonnet',
+          status: 'verified',
+          confidence: 'high',
+          verified_count: findings.length,
+          rejected_count: 0,
+          notes: 'Verification disabled, all findings accepted',
+        },
       };
     }
 

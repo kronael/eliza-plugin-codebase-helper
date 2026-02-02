@@ -150,17 +150,17 @@ export const researchNeededAction: Action = {
       resolutionFailed?: boolean;
     } | undefined;
 
+    const text = resolvedContext?.resolvedQuestion || rawText;
+
+    // Dedup: validate() fires multiple times per message cycle
+    const cacheKey = text.slice(0, 100);
+
     // If short message couldn't be resolved, don't offer research - ask for clarification instead
     if (resolvedContext?.isConfirmation && resolvedContext?.resolutionFailed) {
       logger.info('[research] validate: short message unresolvable, skipping research');
       validateCache.set(cacheKey, { result: false, ts: Date.now() });
       return false;
     }
-
-    const text = resolvedContext?.resolvedQuestion || rawText;
-
-    // Dedup: validate() fires multiple times per message cycle
-    const cacheKey = text.slice(0, 100);
     const cached = validateCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < VALIDATE_CACHE_TTL) {
       return cached.result;
