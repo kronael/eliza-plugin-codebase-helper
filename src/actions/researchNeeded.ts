@@ -57,48 +57,6 @@ function validateQuestion(text: string | undefined | null): {
  * Check if question needs clarification before research.
  * Returns clarifying questions for ambiguous queries.
  */
-function needsClarification(question: string): { needs: boolean; questions?: string[] } {
-  const lower = question.toLowerCase();
-
-  // Ambiguous patterns requiring clarification
-  const ambiguousCases = [
-    {
-      keywords: ['setup', 'configure', 'install'],
-      missing: ['mainnet', 'devnet', 'testnet'],
-      questions: [
-        'Which network? (mainnet/devnet/testnet)',
-        'Is this for a new developer or existing one?',
-      ],
-    },
-    {
-      keywords: ['developer bonds', 'developer bond'],
-      missing: ['cli', 'program', 'command'],
-      questions: ['Do you need CLI commands or program integration?'],
-    },
-    {
-      keywords: ['how', 'work'],
-      minWords: 8,
-      questions: ['What specific aspect? (architecture/setup/usage/troubleshooting)'],
-    },
-  ];
-
-  for (const check of ambiguousCases) {
-    const hasKeyword = check.keywords.some((kw) => lower.includes(kw));
-    if (!hasKeyword) continue;
-
-    // Check if clarification needed
-    const needsContext =
-      ('missing' in check && check.missing && !check.missing.some((m) => lower.includes(m))) ||
-      ('minWords' in check && check.minWords && question.split(' ').length < check.minWords);
-
-    if (needsContext) {
-      return { needs: true, questions: check.questions };
-    }
-  }
-
-  return { needs: false };
-}
-
 /**
  * Action triggered when the agent isn't confident about its knowledge.
  * Queues a research request for background processing.
@@ -117,6 +75,16 @@ function needsClarification(question: string): { needs: boolean; questions?: str
  *
  * Extract the CORE question from user's message. If they ask "how do I create a plugin?",
  * research "plugin creation process and required components in ElizaOS"
+ *
+ * IF THE QUESTION IS AMBIGUOUS: Use REPLY action to ask clarifying questions BEFORE researching.
+ *
+ * Questions that might need clarification:
+ * - "how does X work?" without specific aspect → Ask: architecture/setup/usage/troubleshooting?
+ * - "setup X" without network context → Ask: mainnet/devnet/testnet?
+ * - "developer bonds" without interface → Ask: CLI commands or program integration?
+ *
+ * BUT if the question is SPECIFIC and CLEAR (like "how could marinade steal my funds?"),
+ * DO NOT ask for clarification - just research it directly.
  */
 export const researchNeededAction: Action = {
   name: 'RESEARCH_NEEDED',
@@ -399,25 +367,6 @@ export const researchNeededAction: Action = {
     }
 
     logger.info(`[research] validated question: "${question.slice(0, 100)}"`);
-
-    // Check if clarification needed
-    const clarificationCheck = needsClarification(question);
-    if (clarificationCheck.needs && clarificationCheck.questions) {
-      const questionsText = clarificationCheck.questions.map((q, i) => `${i + 1}. ${q}`).join('\n');
-
-      logger.info('[research] clarification needed, asking user');
-      await callback?.({
-        text: `I'll research that for you! To make this most helpful, quick questions:\n\n${questionsText}\n\nJust answer briefly and I'll start the deep dive.`,
-        action: 'RESEARCH_NEEDED',
-      });
-
-      // Don't queue yet - wait for clarification
-      return {
-        success: true,
-        text: 'Clarification requested',
-        values: { needsClarification: true, questions: clarificationCheck.questions },
-      };
-    }
 
     // Get research service
     logger.info('[research] getting research_processor service...');
