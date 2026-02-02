@@ -4,8 +4,10 @@ import { FactsService, Fact } from '../services/factsService';
 import { ResearchService } from '../services/researchService';
 
 /** High similarity threshold for primary/direct answer facts */
-const HIGH_SIMILARITY = 0.7;
-/** Lower threshold for context/related facts */
+const HIGH_SIMILARITY = 0.9;
+/** Medium threshold for context/related facts */
+const MEDIUM_SIMILARITY = 0.7;
+/** Lower threshold for weak matches */
 const LOW_SIMILARITY = 0.4;
 /** Max primary facts (direct answers) */
 const MAX_PRIMARY = 3;
@@ -16,11 +18,12 @@ const MIN_QUERY_LENGTH = 3;
 /**
  * Get similarity thresholds from character settings with fallback to defaults.
  */
-function getSimilarityThresholds(runtime: IAgentRuntime): { high: number; low: number } {
+function getSimilarityThresholds(runtime: IAgentRuntime): { high: number; medium: number; low: number } {
   const researchSettings = runtime.character?.settings?.research as any;
   return {
     high: researchSettings?.knowledgeGapThreshold ?? HIGH_SIMILARITY,
-    low: researchSettings?.contextSimilarityThreshold ?? LOW_SIMILARITY,
+    medium: researchSettings?.contextSimilarityThreshold ?? MEDIUM_SIMILARITY,
+    low: LOW_SIMILARITY,
   };
 }
 
@@ -161,7 +164,7 @@ Do NOT guess or make claims - wait for research results.
         };
       }
 
-      // Split into primary (high similarity) and context (lower similarity)
+      // Split into three tiers: primary (90%+), context (70-90%), weak (40-70%)
       const primary = allFacts
         .filter((f) => f.similarity != null && f.similarity >= thresholds.high)
         .slice(0, MAX_PRIMARY);
@@ -169,19 +172,26 @@ Do NOT guess or make claims - wait for research results.
       const context = allFacts
         .filter(
           (f) =>
-            f.similarity != null && f.similarity >= thresholds.low && f.similarity < thresholds.high
+            f.similarity != null && f.similarity >= thresholds.medium && f.similarity < thresholds.high
+        )
+        .slice(0, MAX_CONTEXT);
+
+      const weak = allFacts
+        .filter(
+          (f) =>
+            f.similarity != null && f.similarity >= thresholds.low && f.similarity < thresholds.medium
         )
         .slice(0, MAX_CONTEXT);
 
       const topSimilarity = allFacts[0]?.similarity ?? 0;
 
       // No high-confidence facts - trigger research
-      if (primary.length === 0 && topSimilarity < thresholds.low) {
+      if (primary.length === 0 && topSimilarity < thresholds.medium) {
         await queueAutoResearch(runtime, query, message, `low similarity (${(topSimilarity * 100).toFixed(0)}%)`);
         return {
           text: `
 ## Research Queued
-No relevant facts found (best match: ${(topSimilarity * 100).toFixed(0)}%). Research is now running.
+No high-confidence facts found (best match: ${(topSimilarity * 100).toFixed(0)}%). Research is now running.
 Total facts available: ${factCount}
 
 Acknowledge to user that you're researching and will follow up with findings.
@@ -190,13 +200,13 @@ Do NOT guess or make claims - wait for research results.
         };
       }
 
-      // Build response with both tiers
+      // Build response with three tiers
       let result = '';
 
       if (primary.length > 0) {
         const formatted = formatFactsXml(primary);
         result += `
-## Primary Knowledge (${(primary[0].similarity! * 100).toFixed(0)}%+ match)
+## Primary Knowledge (High Confidence: ${(primary[0].similarity! * 100).toFixed(0)}%+ match, ≥90%)
 
 ${formatted}
 `;
@@ -204,24 +214,49 @@ ${formatted}
 
       if (context.length > 0) {
         const formatted = formatFactsXml(context);
+        // If only context facts (no primary), add explicit warning
+        if (primary.length === 0) {
+          result += `
+## NOTICE: Only Medium-Confidence Context Available (70-90% match)
+
+The following context may be related but is NOT sufficient for a confident answer.
+You MUST use RESEARCH_NEEDED action if asked for specific details.
+
+${formatted}
+`;
+        } else {
+          result += `
+## Related Context (70-90% match)
+
+${formatted}
+`;
+        }
+      }
+
+      if (weak.length > 0) {
+        const formatted = formatFactsXml(weak);
         result += `
-## Related Context (${thresholds.low * 100}-${thresholds.high * 100}% match)
+## Weak Matches (40-70% match)
+
+These facts have low similarity and should not be used for answering.
+Included for potential context only.
 
 ${formatted}
 `;
       }
 
-      // If only context facts (no primary), queue research for better answers
-      if (primary.length === 0 && context.length > 0) {
-        await queueAutoResearch(runtime, query, message, 'only low-confidence facts');
+      // If no primary facts, queue research for better answers
+      if (primary.length === 0 && (context.length > 0 || weak.length > 0)) {
+        await queueAutoResearch(runtime, query, message, 'no high-confidence facts (≥90%)');
         result += `
-Note: Only low-confidence facts found. Research is now running for better answers.
-Use these facts cautiously. Acknowledge research is running and you'll follow up.
+Note: Research is now running to find high-confidence answers.
+Acknowledge to user that you're researching and will follow up with findings.
+Do NOT attempt to answer from medium/low-confidence context alone.
 `;
-      } else {
+      } else if (primary.length > 0) {
         result += `
 
-You have access to ${primary.length + context.length} relevant knowledge facts (summaries shown above).
+You have access to ${primary.length + context.length + weak.length} relevant knowledge facts (summaries shown above).
 
 To read the full fact, use the Read tool with the path shown (e.g., "facts/research/testing.yml").
 This loads the complete findings with all details.
@@ -235,8 +270,17 @@ Use these facts to answer accurately. If insufficient, suggest the user ask for 
 `;
       }
 
-      logger.debug(`[knowledge] found ${primary.length} primary, ${context.length} context facts`);
-      return { text: result };
+      logger.debug(`[knowledge] found ${primary.length} primary, ${context.length} context, ${weak.length} weak facts`);
+      return {
+        data: {
+          factCount,
+          primaryCount: primary.length,
+          contextCount: context.length,
+          weakCount: weak.length,
+          hasHighConfidenceFacts: primary.length > 0,
+        },
+        text: result,
+      };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       logger.warn(`[knowledge] search error: ${msg}`);
