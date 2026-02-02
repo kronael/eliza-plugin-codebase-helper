@@ -40,7 +40,6 @@ import { sessionGuardProvider } from './providers/sessionGuard';
 import { knowledgeContextProvider } from './providers/knowledgeContext';
 
 import { conversationTrackerEvaluator } from './evaluators/conversationTracker';
-import { responseCritiqueEvaluator } from './evaluators/responseCritique';
 
 import { routes } from './routes';
 
@@ -122,7 +121,7 @@ export const evangelistPlugin: Plugin = {
     codebaseContextProvider,
   ],
 
-  evaluators: [conversationTrackerEvaluator, responseCritiqueEvaluator],
+  evaluators: [conversationTrackerEvaluator],
 
   events,
 
@@ -138,7 +137,6 @@ export * from './services/researchService';
 export * from './services/knowledgeDiscoveryService';
 export * from './services/factsService';
 export * from './services/feedbackService';
-export * from './evaluators/responseCritique';
 export * from './actions/readFile';
 export * from './actions/showStructure';
 export * from './actions/searchDocs';
