@@ -52,17 +52,51 @@ async function queueAutoResearch(
 }
 
 /**
- * Format facts as XML-wrapped YAML for LLM consumption.
+ * Format a fact as a summary (max 50 lines) for context loading.
+ * Full fact can be read on demand via path reference.
+ */
+function formatFactSummary(fact: Fact): string {
+  const header: string[] = [
+    `topic: ${fact.topic || 'unknown'}`,
+    `date: ${fact.date || 'unknown'}`,
+  ];
+
+  // Add verification status if present
+  if (fact.verification) {
+    const verif = fact.verification;
+    header.push(`verification: ${verif.status} (${verif.confidence})`);
+    header.push(`verified: ${verif.verified_count} of ${verif.verified_count + verif.rejected_count}`);
+    if (verif.notes) {
+      // Include verification notes in summary (max 3 lines)
+      const notes = verif.notes.split('\n').slice(0, 3).join('\n');
+      header.push(`notes: |\n  ${notes.replace(/\n/g, '\n  ')}`);
+    }
+  }
+
+  // Truncate text to first 80 chars or first line
+  const summary = fact.text.length > 80
+    ? fact.text.slice(0, 80) + '...'
+    : fact.text.split('\n')[0];
+
+  header.push(`summary: ${summary}`);
+  header.push(`read_full: facts/${fact.path}.yml`);
+
+  const matchAttr = fact.similarity != null ? ` match="${(fact.similarity * 100).toFixed(0)}%"` : '';
+  return `<fact path="${fact.path}"${matchAttr}>\n${header.join('\n')}\n</fact>`;
+}
+
+/**
+ * Format facts as XML-wrapped summaries for LLM consumption.
  * Returns empty string if no valid facts.
  */
-function formatFactsXml(facts: Fact[], factsService: FactsService): string {
+function formatFactsXml(facts: Fact[]): string {
   if (!Array.isArray(facts) || facts.length === 0) {
     return '';
   }
 
   return facts
     .filter((fact) => fact && fact.text && fact.path)
-    .map((fact) => factsService.toYaml(fact))
+    .map((fact) => formatFactSummary(fact))
     .join('\n\n');
 }
 
@@ -160,7 +194,7 @@ Do NOT guess or make claims - wait for research results.
       let result = '';
 
       if (primary.length > 0) {
-        const formatted = formatFactsXml(primary, factsService);
+        const formatted = formatFactsXml(primary);
         result += `
 ## Primary Knowledge (${(primary[0].similarity! * 100).toFixed(0)}%+ match)
 
@@ -169,7 +203,7 @@ ${formatted}
       }
 
       if (context.length > 0) {
-        const formatted = formatFactsXml(context, factsService);
+        const formatted = formatFactsXml(context);
         result += `
 ## Related Context (${thresholds.low * 100}-${thresholds.high * 100}% match)
 
@@ -186,6 +220,17 @@ Use these facts cautiously. Acknowledge research is running and you'll follow up
 `;
       } else {
         result += `
+
+You have access to ${primary.length + context.length} relevant knowledge facts (summaries shown above).
+
+To read the full fact, use the Read tool with the path shown (e.g., "facts/research/testing.yml").
+This loads the complete findings with all details.
+
+You are encouraged to:
+1. Read full facts when you need complete information
+2. Improve fact quality when you find issues
+3. Request re-research if facts are outdated
+
 Use these facts to answer accurately. If insufficient, suggest the user ask for deeper research.
 `;
       }

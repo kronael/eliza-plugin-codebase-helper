@@ -146,6 +146,36 @@ export function isResearchResult(value: unknown): value is ResearchResult {
 export type VerificationConfidence = 'high' | 'medium' | 'low';
 
 /**
+ * Status of fact verification
+ */
+export type VerificationStatus = 'verified' | 'unverified' | 'needs_improvement';
+
+/**
+ * Model used for verification
+ */
+export type VerificationModel = 'opus' | 'sonnet' | 'haiku';
+
+/**
+ * Metadata about fact verification
+ */
+export interface FactVerification {
+  /** ISO timestamp when verification completed */
+  verified_at: string;
+  /** Model used for verification */
+  model: VerificationModel;
+  /** Verification status */
+  status: VerificationStatus;
+  /** Confidence level of verification */
+  confidence: VerificationConfidence;
+  /** Number of findings that passed verification */
+  verified_count: number;
+  /** Number of findings that were rejected */
+  rejected_count: number;
+  /** Brief notes about verification (max 3 lines) */
+  notes?: string;
+}
+
+/**
  * A finding that has been verified against the codebase
  */
 export interface VerifiedFinding {
@@ -171,4 +201,6 @@ export interface VerificationResult {
   rejected: VerifiedFinding[];
   /** Time spent on verification (ms) */
   verificationTime: number;
+  /** Verification metadata */
+  metadata: FactVerification;
 }

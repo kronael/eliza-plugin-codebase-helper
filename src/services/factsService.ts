@@ -3,7 +3,7 @@ import type { IAgentRuntime } from '@elizaos/core';
 import { readdir, readFile, writeFile, mkdir } from 'fs/promises';
 import { join, extname } from 'path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import type { VerifiedFinding } from '../types/research';
+import type { FactVerification } from '../types/research';
 
 /** Minimum text length to be considered a valid fact */
 const MIN_FACT_LENGTH = 10;
@@ -22,12 +22,14 @@ export interface Fact {
   source?: string;
   embedding?: number[];
   similarity?: number;
+  verification?: FactVerification;
 }
 
 interface FactMeta {
   date?: string;
   topic?: string;
   source?: string;
+  verification?: FactVerification;
 }
 
 export class FactsService extends Service {
@@ -67,11 +69,6 @@ export class FactsService extends Service {
       for (const entry of entries) {
         const fullPath = join(dir, entry.name);
         if (entry.isDirectory()) {
-          // Skip rejected directory - those facts should NOT be loaded into search
-          if (entry.name === 'rejected') {
-            logger.debug('[facts] skipping rejected directory');
-            continue;
-          }
           await this.loadDirectory(fullPath);
         } else if (['.yml', '.yaml'].includes(extname(entry.name).toLowerCase())) {
           await this.loadFile(fullPath);
@@ -152,6 +149,9 @@ export class FactsService extends Service {
         date: typeof obj.date === 'string' ? obj.date : inheritedMeta?.date,
         topic: typeof obj.topic === 'string' ? obj.topic : inheritedMeta?.topic,
         source: typeof obj.source === 'string' ? obj.source : inheritedMeta?.source,
+        verification: obj.verification && typeof obj.verification === 'object'
+          ? obj.verification as FactVerification
+          : inheritedMeta?.verification,
       };
 
       for (const [key, value] of Object.entries(obj)) {
@@ -171,7 +171,8 @@ export class FactsService extends Service {
           key === 'question' ||
           key === 'researched_at' ||
           key === 'date' ||
-          key === 'source'
+          key === 'source' ||
+          key === 'verification'
         ) {
           // Skip metadata fields (already captured above)
           continue;
@@ -206,6 +207,7 @@ export class FactsService extends Service {
       date: meta?.date,
       topic: meta?.topic,
       source: meta?.source,
+      verification: meta?.verification,
     };
   }
 
@@ -364,7 +366,7 @@ export class FactsService extends Service {
 
   // === Saving ===
 
-  async saveFact(topic: string, findings: string[]): Promise<string> {
+  async saveFact(topic: string, findings: string[], verification?: FactVerification): Promise<string> {
     // Validate and filter findings using createFact
     const validFindings = findings
       .map((text) => (typeof text === 'string' ? text.trim() : ''))
@@ -392,11 +394,25 @@ export class FactsService extends Service {
 
     const filePath = join(researchDir, `${finalTopic}.yml`);
 
-    const data = {
+    const data: Record<string, unknown> = {
       topic,
       researched_at: new Date().toISOString(),
-      findings: validFindings,
     };
+
+    // Add verification metadata if provided
+    if (verification) {
+      data.verification = {
+        verified_at: verification.verified_at,
+        model: verification.model,
+        status: verification.status,
+        confidence: verification.confidence,
+        verified_count: verification.verified_count,
+        rejected_count: verification.rejected_count,
+        notes: verification.notes?.split('\n').slice(0, 3).join('\n'), // Max 3 lines
+      };
+    }
+
+    data.findings = validFindings;
 
     await writeFile(filePath, stringifyYaml(data), 'utf-8');
 
@@ -406,6 +422,10 @@ export class FactsService extends Service {
     for (const text of validFindings) {
       const fact = this.createFact(factPath, text);
       if (fact) {
+        // Attach verification metadata to fact
+        if (verification) {
+          fact.verification = verification;
+        }
         newFacts.push(fact);
       }
     }
@@ -415,44 +435,6 @@ export class FactsService extends Service {
     return filePath;
   }
 
-  /**
-   * Save rejected findings for audit purposes.
-   * These are NOT loaded into the facts search/embedding system.
-   */
-  async saveRejected(topic: string, rejectedFindings: VerifiedFinding[]): Promise<string> {
-    if (rejectedFindings.length === 0) {
-      return '';
-    }
-
-    const safeTopic = topic
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 50);
-
-    const finalTopic = safeTopic.length > 0 ? safeTopic : 'unknown';
-
-    const rejectedDir = join(this.factsDir, 'rejected');
-    await mkdir(rejectedDir, { recursive: true });
-
-    const filePath = join(rejectedDir, `${finalTopic}.yml`);
-
-    const data = {
-      topic,
-      rejected_at: new Date().toISOString(),
-      count: rejectedFindings.length,
-      findings: rejectedFindings.map(f => ({
-        text: f.text,
-        reason: f.reason,
-        confidence: f.confidence,
-      })),
-    };
-
-    await writeFile(filePath, stringifyYaml(data), 'utf-8');
-
-    logger.info(`[facts] saved ${rejectedFindings.length} rejected findings to ${filePath}`);
-    return filePath;
-  }
 
   // === Getters ===
 

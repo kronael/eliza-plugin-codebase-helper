@@ -791,10 +791,32 @@ export class ResearchService extends Service {
     const verificationTime = Date.now() - startTime;
     logger.info(`[research] verification complete: ${allVerified.length}/${findings.length} verified (${verificationTime}ms)`);
 
+    // Build verification metadata
+    const confidence: 'high' | 'medium' | 'low' =
+      allVerified.length / findings.length >= 0.8 ? 'high' :
+      allVerified.length / findings.length >= 0.5 ? 'medium' : 'low';
+
+    const status: 'verified' | 'unverified' | 'needs_improvement' =
+      allVerified.length === 0 ? 'unverified' :
+      allVerified.length / findings.length < 0.5 ? 'needs_improvement' : 'verified';
+
+    const notes = allRejected.length > 0
+      ? `Verified ${allVerified.length}/${findings.length} findings against codebase.\nRejected ${allRejected.length} claims (no supporting code found).`
+      : `Verified ${allVerified.length}/${findings.length} findings against codebase.`;
+
     return {
       verified: allVerified,
       rejected: allRejected,
       verificationTime,
+      metadata: {
+        verified_at: new Date().toISOString(),
+        model: 'sonnet',
+        status,
+        confidence,
+        verified_count: allVerified.length,
+        rejected_count: allRejected.length,
+        notes: notes.split('\n').slice(0, 3).join('\n'), // Max 3 lines
+      },
     };
   }
 
@@ -916,8 +938,6 @@ Respond with ONLY the verification list, no other text.`;
 
     if (verificationResult.rejected.length > 0) {
       logger.warn(`[research] rejected ${verificationResult.rejected.length} unverified claims`);
-      // Save rejected findings separately for audit
-      await factsService.saveRejected(req.topic, verificationResult.rejected);
     }
 
     // Check re-research threshold
@@ -929,8 +949,8 @@ Respond with ONLY the verification list, no other text.`;
       // TODO: Queue automatic re-research with updated prompt
     }
 
-    // Save only verified facts
-    const savedPath = await factsService.saveFact(req.topic, verificationResult.verified);
+    // Save verified facts with verification metadata
+    const savedPath = await factsService.saveFact(req.topic, verificationResult.verified, verificationResult.metadata);
     if (savedPath) {
       logger.debug(`[research] saved ${verificationResult.verified.length} verified findings for "${req.topic}"`);
     }
