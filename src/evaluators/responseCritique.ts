@@ -44,8 +44,16 @@ export const responseCritiqueEvaluator: Evaluator = {
 
   validate: async (): Promise<boolean> => true,
 
-  handler: async (runtime: IAgentRuntime, message: Memory, state?: State): Promise<void> => {
-    const responseText = (state?.lastResponse as string) || '';
+  handler: async (
+    runtime: IAgentRuntime,
+    message: Memory,
+    state?: State,
+    options?: any,
+    callback?: any,
+    responses?: Memory[]
+  ): Promise<void> => {
+    // Get the bot's response text from the responses array
+    const responseText = responses?.[0]?.content?.text || '';
     if (!responseText || responseText.length < 50) return;
 
     // Check if response makes claims about code
