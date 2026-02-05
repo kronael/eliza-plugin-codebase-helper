@@ -90,7 +90,7 @@ export const researchNeededAction: Action = {
   name: 'RESEARCH_NEEDED',
   description:
     'Deep research for external systems and codebases. Clones repos, searches code, explores docs. ' +
-    'IMPORTANT: When using this action, include <research_question>your specific question</research_question> in your XML response.',
+    'IMPORTANT: When using this action, add research_question as a field in your response content with the specific question to research.',
   similes: [
     'need to research',
     'not sure about',
@@ -287,12 +287,28 @@ export const researchNeededAction: Action = {
 
     // Extract research_question from LLM response if available
     const llmResponse = responses?.[0]?.content;
-    const llmResearchQuestion = typeof llmResponse?.research_question === 'string'
-      ? llmResponse.research_question.trim()
-      : null;
+
+    // Try structured field first (preferred method)
+    let llmResearchQuestion: string | null = null;
+    if (typeof llmResponse?.research_question === 'string') {
+      llmResearchQuestion = llmResponse.research_question.trim();
+      logger.info(`[research] using structured field: "${llmResearchQuestion.slice(0, 80)}..."`);
+    }
+
+    // Fall back to XML tags if structured field not found
+    if (!llmResearchQuestion) {
+      const responseText = llmResponse?.text || '';
+      const xmlMatch = responseText.match(/<research_question>\s*([\s\S]*?)\s*<\/research_question>/);
+      if (xmlMatch && xmlMatch[1]) {
+        llmResearchQuestion = xmlMatch[1].trim();
+        logger.info(`[research] extracted from XML tags: "${llmResearchQuestion.slice(0, 80)}..."`);
+      }
+    }
 
     if (llmResearchQuestion && llmResearchQuestion.length > 10) {
       logger.info(`[research] using LLM-formulated question: "${llmResearchQuestion.slice(0, 80)}"`);
+    } else {
+      logger.warn(`[research] no LLM research question found (will use raw message or resolved context)`);
     }
 
     // Priority: 1) LLM research_question, 2) resolved context, 3) raw message
