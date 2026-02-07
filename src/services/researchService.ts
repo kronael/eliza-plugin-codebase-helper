@@ -788,7 +788,7 @@ export class ResearchService extends Service {
           model: 'sonnet',
           allowedTools: ALLOWED_TOOLS,
           disallowedTools: DISALLOWED_TOOLS,
-          timeout: 60000, // 1 minute per batch
+          timeout: 120000, // 2 minutes per batch
         });
 
         if (disprovalResult.exitCode !== 0) {
