@@ -1,6 +1,6 @@
-import { Service, logger } from '@elizaos/core';
+import { Service, logger, ModelType } from '@elizaos/core';
 import type { IAgentRuntime } from '@elizaos/core';
-import type { ResearchRequest, ResearchResult, VerificationResult, VerifiedFinding } from '../types/research';
+import type { ResearchRequest, ResearchResult, VerificationResult, VerifiedFinding, DisprovalFact } from '../types/research';
 import { extractTopic } from '../utils/research_utils';
 import { FactsService } from './factsService';
 
@@ -33,7 +33,7 @@ function isAuthError(text: string): boolean {
 
 const POLL_INTERVAL = 5000;
 const REFRESH_INTERVAL = 6 * 60 * 60 * 1000; // 6 hours
-const TIMEOUT = 600000; // 10 min
+const TIMEOUT = 1080000; // 18 min
 const MAX_QUESTION = 5000;
 const MAX_QUEUE = 100;
 const MIN_QUESTION = 3;
@@ -152,7 +152,7 @@ ${knownRepos}
 
 # Time constraint
 
-You have 10 minutes. Clone missing repos FIRST, then research.
+You have 18 minutes. Clone missing repos FIRST, then research.
 If you cannot find the answer, keep it short - don't over-explain failure.
 
 # Git history
@@ -769,8 +769,6 @@ export class ResearchService extends Service {
 
       logger.debug(`[research] verifying batch ${batchNum}/${totalBatches} (${batch.length} findings)`);
 
-      const prompt = this.buildVerificationPrompt(batch, sources, topic);
-
       try {
         // Use ClaudeCodeService with Sonnet model for verification
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -782,21 +780,42 @@ export class ResearchService extends Service {
           continue;
         }
 
-        const result = await claudeService.research(prompt, {
+        // PHASE 1: Gather disproval facts
+        const disprovalPrompt = this.buildDisprovalPrompt(batch, sources, topic);
+
+        const disprovalResult = await claudeService.research(disprovalPrompt, {
           cwd: this.codebaseRoot,
-          model: 'sonnet', // Use Sonnet for verification
+          model: 'sonnet',
           allowedTools: ALLOWED_TOOLS,
           disallowedTools: DISALLOWED_TOOLS,
           timeout: 60000, // 1 minute per batch
         });
 
-        if (result.exitCode !== 0) {
-          logger.warn('[research] verification failed, accepting batch by default');
+        if (disprovalResult.exitCode !== 0) {
+          logger.warn('[research] disproval phase failed, accepting batch by default');
           allVerified.push(...batch);
           continue;
         }
 
-        const parsed = this.parseVerificationOutput(result.output, batch);
+        // Parse disproval facts
+        const disprovalFacts = this.parseDisprovalFacts(disprovalResult.output, batch);
+        logger.debug(`[research] batch ${batchNum}: gathered disproval facts for ${disprovalFacts.length} findings`);
+
+        // PHASE 2: Assess disproval facts
+        const assessmentPrompt = this.buildAssessmentPrompt(disprovalFacts, topic);
+
+        const assessmentResult = await this.runtime.useModel(ModelType.TEXT_SMALL, {
+          prompt: assessmentPrompt,
+        });
+
+        if (!assessmentResult) {
+          logger.warn('[research] assessment phase failed, accepting batch by default');
+          allVerified.push(...batch);
+          continue;
+        }
+
+        // Parse final VERIFIED/REJECTED verdicts
+        const parsed = this.parseVerificationOutput(assessmentResult, batch);
         allVerified.push(...parsed.verified);
         allRejected.push(...parsed.rejected);
 
@@ -821,8 +840,8 @@ export class ResearchService extends Service {
       allVerified.length / findings.length < 0.5 ? 'needs_improvement' : 'verified';
 
     const notes = allRejected.length > 0
-      ? `Verified ${allVerified.length}/${findings.length} findings against codebase.\nRejected ${allRejected.length} claims (no supporting code found).`
-      : `Verified ${allVerified.length}/${findings.length} findings against codebase.`;
+      ? `Two-phase verification (disproval + assessment): ${allVerified.length}/${findings.length} findings verified.\nRejected ${allRejected.length} claims based on disproval evidence.`
+      : `Two-phase verification (disproval + assessment): ${allVerified.length}/${findings.length} findings verified.`;
 
     return {
       verified: allVerified,
@@ -841,38 +860,155 @@ export class ResearchService extends Service {
   }
 
   /**
-   * Build the verification prompt for a batch of findings
+   * Build prompt for Phase 1: Gathering disproval facts
    */
-  private buildVerificationPrompt(findings: string[], sources: string[], topic: string): string {
+  private buildDisprovalPrompt(findings: string[], sources: string[], topic: string): string {
     const findingsList = findings.map((f, i) => `${i + 1}. ${f}`).join('\n\n');
     const sourcesList = sources.length > 0 ? sources.map(s => `- ${s}`).join('\n') : 'No specific sources provided';
 
-    return `You are verifying research findings against the actual codebase.
+    return `You are critically evaluating research findings to DISPROVE them.
 
 TOPIC: ${topic}
 
-FINDINGS TO VERIFY:
+FINDINGS TO DISPROVE:
 ${findingsList}
 
 SOURCES FROM RESEARCH:
 ${sourcesList}
 
-TASK:
-For each finding, check if it is supported by actual code you can read in the codebase.
+YOUR TASK:
+For each finding, actively try to DISPROVE it by checking:
+1. The actual codebase (read files, check implementations)
+2. Internet sources (search for contradicting information)
+3. General knowledge and logic
 
-Verification criteria:
-1. Can you find code that supports this claim?
-2. Are any file:line references accurate?
-3. Are claimed behaviors/values correct?
+For each finding, gather ALL disproval facts:
+- Contradicting code: file:line references that contradict the claim
+- Wrong references: file:line references that don't exist or are incorrect
+- Factual errors: specific claims that are wrong (with correct values)
+- Irrelevance: why this doesn't answer the original question
+- Missing evidence: what evidence you'd expect to find but didn't
 
-For each finding, respond with ONE of:
-- VERIFIED <number>: <brief reason>
-- REJECTED <number>: <reason why it cannot be verified>
+Be thorough. If you find NO disproval facts, explicitly state "No disproval facts found."
 
-Be strict: only verify claims you can directly confirm by reading actual code.
-If you cannot find evidence, mark it REJECTED.
+OUTPUT FORMAT (for each finding):
+FINDING <number>: [restate the finding]
+DISPROVAL FACTS:
+- [fact 1 with evidence/file:line]
+- [fact 2 with evidence/file:line]
+- [or "No disproval facts found" if none]
 
-Respond with ONLY the verification list, no other text.`;
+Output disproval analysis for ALL findings, then stop.`;
+  }
+
+  /**
+   * Build prompt for Phase 2: Assessing disproval facts
+   */
+  private buildAssessmentPrompt(disprovalFacts: DisprovalFact[], topic: string): string {
+    const factsBlock = disprovalFacts.map(df => {
+      const factsText = df.facts.length > 0
+        ? df.facts.map(f => `  - ${f}`).join('\n')
+        : '  - No disproval facts found';
+      return `${df.findingNumber}. ${df.findingText}\n\nDISPROVAL EVIDENCE:\n${factsText}`;
+    }).join('\n\n');
+
+    return `You are assessing whether research findings should be VERIFIED or REJECTED based on disproval evidence.
+
+TOPIC: ${topic}
+
+FINDINGS WITH DISPROVAL EVIDENCE:
+${factsBlock}
+
+YOUR TASK:
+For each finding, review the disproval evidence and decide:
+- If disproval evidence is STRONG and VALID → REJECT the finding
+- If disproval evidence is WEAK or NO evidence found → VERIFY the finding
+
+Assessment criteria:
+- Strong evidence: Contradicting code with file:line, wrong references, clear factual errors
+- Weak evidence: Vague claims without specifics, speculation, irrelevance without proof
+- No evidence: Verifier found nothing to disprove it
+
+Be skeptical but fair. If the disproval evidence is solid, reject. If not, verify.
+
+OUTPUT FORMAT:
+For each finding, output ONE line:
+- VERIFIED <number>: <brief reason why disproval evidence was insufficient>
+- REJECTED <number>: <concrete reason based on disproval evidence>
+
+Output ONLY the verification list, no other text.`;
+  }
+
+  /**
+   * Parse disproval facts output from Phase 1
+   */
+  private parseDisprovalFacts(output: string, originalFindings: string[]): DisprovalFact[] {
+    const results: DisprovalFact[] = [];
+    const lines = output.split('\n');
+
+    let currentFinding: DisprovalFact | null = null;
+    let inFactsSection = false;
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+
+      // Match FINDING <number>: <text>
+      const findingMatch = trimmed.match(/^FINDING\s+(\d+):\s*(.*)$/i);
+      if (findingMatch) {
+        if (currentFinding) {
+          results.push(currentFinding);
+        }
+        const num = parseInt(findingMatch[1]);
+        const text = findingMatch[2] || originalFindings[num - 1] || '';
+        currentFinding = {
+          findingNumber: num,
+          findingText: text,
+          facts: [],
+        };
+        inFactsSection = false;
+        continue;
+      }
+
+      // Match DISPROVAL FACTS:
+      if (trimmed.match(/^DISPROVAL\s+FACTS:/i)) {
+        inFactsSection = true;
+        continue;
+      }
+
+      // Collect facts (lines starting with - or bullet)
+      if (inFactsSection && currentFinding && trimmed) {
+        const factMatch = trimmed.match(/^[-•*]\s*(.+)$/);
+        if (factMatch) {
+          const fact = factMatch[1].trim();
+          if (fact && fact !== 'No disproval facts found') {
+            currentFinding.facts.push(fact);
+          }
+        }
+      }
+    }
+
+    // Push last finding
+    if (currentFinding) {
+      results.push(currentFinding);
+    }
+
+    // Ensure all findings are represented (even if parsing failed)
+    const processed = new Set(results.map(r => r.findingNumber));
+    for (let i = 0; i < originalFindings.length; i++) {
+      const num = i + 1;
+      if (!processed.has(num)) {
+        results.push({
+          findingNumber: num,
+          findingText: originalFindings[i],
+          facts: [], // No facts found = accept by default
+        });
+      }
+    }
+
+    // Sort by finding number
+    results.sort((a, b) => a.findingNumber - b.findingNumber);
+
+    return results;
   }
 
   /**
@@ -1172,8 +1308,8 @@ Respond with ONLY the verification list, no other text.`;
 
     const timers: ReturnType<typeof setTimeout>[] = [];
     const intervals = [
-      { ms: 120000, min: 2, expectedTotal: 10 },
-      { ms: 300000, min: 5, expectedTotal: 30 },
+      { ms: 420000, min: 7, expectedTotal: 10 },  // Delay 10min notice by 5min (show at 7min)
+      { ms: 900000, min: 15, expectedTotal: 25 }, // Delay 25min notice by 10min (show at 15min)
     ];
 
     for (const { ms, min, expectedTotal } of intervals) {
@@ -1291,7 +1427,7 @@ Output ONLY the message, no quotes or prefixes.`,
       reason = 'auth expired';
       isAuthIssue = true;
     } else if (errorMsg.includes('Timeout') || errorMsg.includes('timeout')) {
-      reason = 'hit 10min timeout';
+      reason = 'hit 18min timeout';
     } else if (errorMsg.includes('EmptyOutput') || errorMsg.includes('empty')) {
       reason = 'came back empty';
     } else if (errorMsg.includes('ClaudeExit') || errorMsg.includes('exit code')) {

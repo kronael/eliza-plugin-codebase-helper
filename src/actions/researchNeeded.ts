@@ -85,12 +85,19 @@ function validateQuestion(text: string | undefined | null): {
  *
  * BUT if the question is SPECIFIC and CLEAR (like "how could marinade steal my funds?"),
  * DO NOT ask for clarification - just research it directly.
+ *
+ * RESPONSE FORMAT EXAMPLE:
+ * <response>
+ *   <text>Let me research that for you! 🔍</text>
+ *   <research_question>How does the MarinadeState account structure work in the Marinade smart contract?</research_question>
+ *   <actions>RESEARCH_NEEDED</actions>
+ * </response>
  */
 export const researchNeededAction: Action = {
   name: 'RESEARCH_NEEDED',
   description:
     'Deep research for external systems and codebases. Clones repos, searches code, explores docs. ' +
-    'IMPORTANT: When using this action, add research_question as a field in your response content with the specific question to research.',
+    'IMPORTANT: Output research_question in XML format: <research_question>Your specific question here</research_question>',
   similes: [
     'need to research',
     'not sure about',

@@ -204,3 +204,15 @@ export interface VerificationResult {
   /** Verification metadata */
   metadata: FactVerification;
 }
+
+/**
+ * Disproval facts gathered for a single finding
+ */
+export interface DisprovalFact {
+  /** Finding number (1-indexed) */
+  findingNumber: number;
+  /** The original finding text */
+  findingText: string;
+  /** Disproval facts found (empty if none) */
+  facts: string[];
+}

@@ -8,9 +8,70 @@ const CACHE_MAX = 50;
 
 // Check if this is likely a first/greeting message
 function isGreeting(text: string): boolean {
-  const greetings = ['hello', 'hi', 'hey', 'helo', 'help', 'start', '/start', 'yo', 'sup'];
+  const greetings = [
+    // Original greetings
+    'hello', 'hi', 'hey', 'helo', 'help', 'start', '/start', 'yo', 'sup',
+    // Time-based greetings
+    'morning', 'afternoon', 'evening', 'night',
+    'good morning', 'good afternoon', 'good evening', 'good night',
+    // Formal/informal variations
+    'greetings', 'howdy', 'hiya', 'heya', 'hoi', 'aloha',
+    // Common casual
+    'wassup', 'what\'s up', 'whats up',
+    // Question variations
+    'how are you', 'how do you do', 'how\'s it going',
+    // Wave emoji
+    '👋', '👍',
+  ];
   const lower = text.toLowerCase().trim();
   return greetings.some((g) => lower === g || lower.startsWith(g + ' '));
+}
+
+interface UserCheckResult {
+  isFirstTime: boolean;
+  messageCount: number;
+  error?: string;
+}
+
+async function isFirstTimeUser(
+  runtime: IAgentRuntime,
+  message: Memory
+): Promise<UserCheckResult> {
+  // Safety checks
+  if (!message.entityId) {
+    return { isFirstTime: false, messageCount: 0, error: 'no_entity_id' };
+  }
+  if (!message.roomId) {
+    return { isFirstTime: false, messageCount: 0, error: 'no_room_id' };
+  }
+
+  try {
+    // Query messages from this user in this room
+    const userMessages = await runtime.getMemories({
+      tableName: 'messages',
+      roomId: message.roomId,
+      entityId: message.entityId,
+      count: 5,
+      unique: false,
+    });
+
+    // Filter out current message (handle race condition)
+    const previousMessages = userMessages.filter(m => m.id !== message.id);
+    const messageCount = previousMessages.length;
+    const isFirstTime = messageCount === 0;
+
+    if (isFirstTime) {
+      logger.info(
+        `[CODEBASE_PROVIDER] First-time user detected: ${message.entityId}`
+      );
+    }
+
+    return { isFirstTime, messageCount };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    logger.error(`[CODEBASE_PROVIDER] Error checking user history: ${msg}`);
+    return { isFirstTime: false, messageCount: 0, error: msg };
+  }
 }
 
 // Check if message is asking about code
@@ -80,20 +141,40 @@ export const codebaseContextProvider: Provider = {
       return result;
     };
 
-    // First message / greeting - provide intro
-    if (isGreeting(text)) {
-      logger.info('[CODEBASE_PROVIDER] Detected greeting, returning intro');
+    // Check if this is a first-time user
+    const userCheck = await isFirstTimeUser(runtime, message);
+
+    // Show first-contact intro if:
+    // 1. Message is a greeting, OR
+    // 2. User is first-time AND message is short/vague (<20 chars)
+    const showFirstContact =
+      isGreeting(text) ||
+      (userCheck.isFirstTime && text.length < 20);
+
+    if (showFirstContact) {
+      const greetingType = isGreeting(text) ? 'greeting' : 'first_message';
+      logger.info(
+        `[CODEBASE_PROVIDER] Showing first contact (${greetingType}, ` +
+        `first_time: ${userCheck.isFirstTime}, msg_count: ${userCheck.messageCount})`
+      );
+
       const prompts = runtime.character?.settings?.prompts as any;
       const botName = prompts?.botName || 'CodeHelper';
       const botGreeting = prompts?.botGreeting || 'You are a codebase explorer assistant';
       const research = runtime.character?.settings?.research as any;
       const specialty = research?.githubOrg || null;
+
+      // Add context about user status
+      const userContext = userCheck.isFirstTime
+        ? '\n- This is their first message - be extra welcoming!'
+        : '';
+
       return cacheAndReturn({
         text: `
 ## First Contact
 
-This is a greeting or first message. Introduce yourself:
-- ${botGreeting}
+This is a ${userCheck.isFirstTime ? 'first-time user' : 'greeting message'}. Introduce yourself:
+- ${botGreeting}${userContext}
 - You can research any GitHub repo or codebase on demand
 ${specialty ? `- Your specialty is the ${specialty} ecosystem (repos already cloned and indexed)` : ''}
 - You can search code, explain architecture, trace bugs
