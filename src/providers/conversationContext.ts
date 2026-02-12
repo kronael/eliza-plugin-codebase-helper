@@ -1,5 +1,6 @@
 import type { Provider, IAgentRuntime, Memory, State, ProviderResult } from '@elizaos/core';
 import { logger } from '@elizaos/core';
+import { isMetaQuestion } from '../utils/research_utils';
 
 const SHORT_PATTERNS = /^(yes|yeah|yep|sure|go|do it|please|ok|okay|continue|go ahead|absolutely|definitely|let'?s go)[\s!.]*$/i;
 
@@ -131,6 +132,27 @@ export const conversationContextProvider: Provider = {
 
   get: async (runtime: IAgentRuntime, message: Memory, state: State): Promise<ProviderResult> => {
     const text = message.content?.text?.trim() || '';
+
+    // Meta questions get a clarification hint, not resolution
+    if (isMetaQuestion(text)) {
+      logger.info(`[conversationContext] meta question detected: "${text.slice(0, 50)}"`);
+      if (state?.data) {
+        state.data.resolvedContext = {
+          originalMessage: text,
+          resolvedQuestion: null,
+          isConfirmation: false,
+          resolutionFailed: true,
+        };
+      }
+      return {
+        text: '## Conversation Context\n' +
+          'User asked a meta/reflexive question about your answers.\n' +
+          'Do NOT research. Instead, reply directly addressing their concern.\n' +
+          'If you cannot verify from existing context, ask:\n' +
+          '"Which repo, file, or feature should I verify?"',
+        data: { isMeta: true, resolutionFailed: true },
+      };
+    }
 
     if (!needsContextResolution(text)) {
       return { text: '' };

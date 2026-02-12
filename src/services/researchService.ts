@@ -129,7 +129,7 @@ function buildResearchPrompt(runtime: IAgentRuntime): string {
   if (docsList) contextSection += `\n**Documentation:**\n${docsList}\n`;
   if (contextList) contextSection += `\n**Additional context:**\n${contextList}\n`;
 
-  return `Research the following question. You have 10 MINUTES max - be focused, don't over-explore.
+  return `Research the following question. You have 18 MINUTES max - be focused, don't over-explore.
 
 QUESTION: {{QUESTION}}
 
@@ -1238,7 +1238,12 @@ Output ONLY the verification list, no other text.`;
     question: string,
     trigger: ResearchRequest['trigger'],
     similarity?: number,
-    context?: { roomId?: string; entityId?: string; worldId?: string }
+    context?: {
+      roomId?: string;
+      entityId?: string;
+      worldId?: string;
+      originalMessageId?: string;
+    }
   ): Promise<ResearchRequest | null> {
     if (!question || typeof question !== 'string') {
       logger.warn('[research] invalid question: empty or not a string');
@@ -1288,6 +1293,7 @@ Output ONLY the verification list, no other text.`;
       roomId: context?.roomId,
       entityId: context?.entityId,
       worldId: context?.worldId,
+      originalMessageId: context?.originalMessageId,
       conversationContext,
     };
 
@@ -1451,9 +1457,111 @@ Output ONLY the message, no quotes or prefixes.`,
     await this.sendDirectMessage(req.roomId, message);
   }
 
+  /**
+   * Check if the user's latest question in the room still matches
+   * the research question. Returns true if follow-up is still relevant.
+   */
+  private async isFollowUpRelevant(req: ResearchRequest): Promise<boolean> {
+    if (!req.roomId) return true;
+
+    try {
+      const memories = await this.runtime.getMemories({
+        roomId: req.roomId as `${string}-${string}-${string}-${string}-${string}`,
+        tableName: 'memories',
+        count: 3,
+        unique: false,
+      });
+
+      // Find latest user message (not from this agent)
+      const latestUser = memories
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .find((m) => m.agentId !== this.runtime.agentId);
+
+      if (!latestUser?.content?.text) return true;
+
+      // If the latest user message IS the one that triggered
+      // research, the user hasn't moved on yet
+      if (
+        req.originalMessageId &&
+        latestUser.id === req.originalMessageId
+      ) {
+        return true;
+      }
+
+      const latestText = latestUser.content.text.trim().toLowerCase();
+      const reqText = req.question.trim().toLowerCase();
+
+      // Exact or near match — still relevant
+      if (latestText === reqText) return true;
+      if (reqText.includes(latestText) || latestText.includes(reqText)) {
+        return true;
+      }
+
+      // Short confirmations ("yes", "thanks") don't invalidate
+      const shortConfirm =
+        /^(yes|yeah|ok|thanks|thank you|cool|great|nice|sure|got it)[\s!.]*$/i;
+      if (shortConfirm.test(latestText)) return true;
+
+      // Check keyword overlap (at least 30% shared words)
+      // Min length 2 keeps "API", "SQL", "CLI" etc.
+      const reqWords = new Set(
+        reqText.split(/\s+/).filter((w) => w.length > 2)
+      );
+      const latestWords = new Set(
+        latestText.split(/\s+/).filter((w) => w.length > 2)
+      );
+      if (reqWords.size === 0) return true;
+
+      let overlap = 0;
+      for (const w of reqWords) {
+        if (latestWords.has(w)) overlap++;
+      }
+      const overlapRatio = overlap / reqWords.size;
+      if (overlapRatio >= 0.3) return true;
+
+      // Mismatch — user moved on
+      logger.info(
+        `[research] follow-up stale: question="${req.question.slice(0, 50)}" ` +
+        `latest="${latestText.slice(0, 50)}" overlap=${(overlapRatio * 100).toFixed(0)}%`
+      );
+      return false;
+    } catch (error) {
+      const msg = (error as Error)?.message || String(error);
+      logger.warn(`[research] relevance check failed: ${msg}`);
+      return true; // fail-open
+    }
+  }
+
   private async generateAndSendResponse(req: ResearchRequest): Promise<void> {
     if (!req.roomId || !req.result) {
       logger.debug('[research] skipping response generation - no room or result');
+      return;
+    }
+
+    // Check if the user still cares about this question
+    const relevant = await this.isFollowUpRelevant(req);
+    if (!relevant) {
+      logger.info(
+        `[research] dropping stale follow-up: "${req.question.slice(0, 60)}"`
+      );
+      return;
+    }
+
+    // Block generic auto-triggered GENERAL topic follow-ups.
+    // Both auto_knowledge_gap and low_similarity are auto
+    // triggers that produce vague "general" research.
+    const autoTriggers = [
+      'auto_knowledge_gap',
+      'low_similarity',
+    ];
+    if (
+      req.topic === 'general' &&
+      autoTriggers.includes(req.trigger)
+    ) {
+      logger.info(
+        '[research] dropping auto GENERAL follow-up: ' +
+        `"${req.question.slice(0, 60)}"`
+      );
       return;
     }
 

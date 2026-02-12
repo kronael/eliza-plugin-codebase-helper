@@ -39,6 +39,8 @@ export class FactsService extends Service {
   private facts: Fact[] = [];
   private factsDir: string;
   private embeddingInProgress = false;
+  private lastEmbeddingError: string | null = null;
+  private lastEmbeddingErrorAt = 0;
 
   constructor(runtime: IAgentRuntime) {
     super(runtime);
@@ -229,6 +231,13 @@ export class FactsService extends Service {
     return `<fact path="${fact.path}"${matchAttr}>\n${lines.join('\n')}\n</fact>`;
   }
 
+  getEmbeddingHealth(maxAgeMs = 300000): { ok: boolean; error?: string } {
+    if (this.lastEmbeddingError && Date.now() - this.lastEmbeddingErrorAt < maxAgeMs) {
+      return { ok: false, error: this.lastEmbeddingError };
+    }
+    return { ok: true };
+  }
+
   // === Search ===
 
   async search(query: string, limit = 5): Promise<Fact[]> {
@@ -281,7 +290,14 @@ export class FactsService extends Service {
     try {
       const result = await this.runtime.useModel(ModelType.TEXT_EMBEDDING, { text });
       return Array.isArray(result) ? result : null;
-    } catch {
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.lastEmbeddingError = msg;
+      const now = Date.now();
+      if (now - this.lastEmbeddingErrorAt > 60000) {
+        logger.warn(`[facts] embedding failed: ${msg}`);
+      }
+      this.lastEmbeddingErrorAt = now;
       return null;
     }
   }

@@ -10,6 +10,7 @@ import { logger } from '@elizaos/core';
 import { ResearchService } from '../services/researchService';
 import { FactsService } from '../services/factsService';
 import { CodebaseService } from '../services/codebaseService';
+import { isMetaQuestion } from '../utils/research_utils';
 
 const MIN_QUESTION_LENGTH = 3;
 const MAX_QUESTION_LENGTH = 5000;
@@ -53,10 +54,6 @@ function validateQuestion(text: string | undefined | null): {
   return { valid: true, question: trimmed };
 }
 
-/**
- * Check if question needs clarification before research.
- * Returns clarifying questions for ambiguous queries.
- */
 /**
  * Action triggered when the agent isn't confident about its knowledge.
  * Queues a research request for background processing.
@@ -160,6 +157,15 @@ export const researchNeededAction: Action = {
       'okay',
     ];
     if (skipPatterns.some((p) => lowerText === p)) {
+      validateCache.set(cacheKey, { result: false, ts: Date.now() });
+      return false;
+    }
+
+    // Meta/reflexive questions about bot's own answers
+    if (isMetaQuestion(text)) {
+      logger.info(
+        '[research] meta question detected, skipping research'
+      );
       validateCache.set(cacheKey, { result: false, ts: Date.now() });
       return false;
     }
@@ -403,6 +409,7 @@ export const researchNeededAction: Action = {
           roomId: message.roomId,
           entityId: message.entityId,
           worldId: message.worldId,
+          originalMessageId: message.id,
         });
 
         // Don't send message - LLM already generated response when deciding to use this action
@@ -437,6 +444,7 @@ export const researchNeededAction: Action = {
         roomId: message.roomId,
         entityId: message.entityId,
         worldId: message.worldId,
+        originalMessageId: message.id,
       });
 
       logger.info(

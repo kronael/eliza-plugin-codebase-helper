@@ -2,6 +2,7 @@ import type { Provider, IAgentRuntime, Memory, State, ProviderResult } from '@el
 import { logger } from '@elizaos/core';
 import { FactsService, Fact } from '../services/factsService';
 import { ResearchService } from '../services/researchService';
+import { isMetaQuestion, isVagueQuery } from '../utils/research_utils';
 
 /** High similarity threshold for primary/direct answer facts */
 const HIGH_SIMILARITY = 0.9;
@@ -37,6 +38,15 @@ async function queueAutoResearch(
   message: Memory,
   reason: string
 ): Promise<boolean> {
+  // Block vague/meta queries from auto-triggering research
+  if (isVagueQuery(query) || isMetaQuestion(query)) {
+    logger.info(
+      '[knowledge] blocking auto-research: ' +
+      `vague/meta query "${query.slice(0, 50)}"`
+    );
+    return false;
+  }
+
   const researchService = runtime.getService<ResearchService>('research_processor');
   if (!researchService) {
     logger.warn('[knowledge] research service not available for auto-queue');
@@ -122,10 +132,16 @@ export const knowledgeContextProvider: Provider = {
     }
 
     const factsService = runtime.getService<FactsService>('facts');
+    const embeddingHealth = factsService?.getEmbeddingHealth?.();
+    const embeddingNotice = embeddingHealth && !embeddingHealth.ok
+      ? `
+## NOTICE: Embedding model unavailable (using keyword fallback).
+Reason: ${embeddingHealth.error}`
+      : '';
     if (!factsService) {
       logger.debug('[knowledge] facts service not available');
       return {
-        text: `
+        text: `${embeddingNotice}
 ## Knowledge Status
 Facts service not initialized. Knowledge base unavailable.
 You should answer based on general knowledge, but be honest about uncertainty.
@@ -137,7 +153,7 @@ You should answer based on general knowledge, but be honest about uncertainty.
     if (factCount === 0) {
       await queueAutoResearch(runtime, query, message, 'empty knowledge base');
       return {
-        text: `
+        text: `${embeddingNotice}
 ## Research Queued
 No facts loaded yet. Research is now running to gather information.
 Acknowledge to user that you're researching and will follow up with findings.
@@ -153,7 +169,7 @@ Do NOT guess or make claims - wait for research results.
       if (allFacts.length === 0) {
         await queueAutoResearch(runtime, query, message, 'no matching facts');
         return {
-          text: `
+          text: `${embeddingNotice}
 ## Research Queued
 No relevant facts found for this query. Research is now running.
 Total facts available: ${factCount}
@@ -189,7 +205,7 @@ Do NOT guess or make claims - wait for research results.
       if (primary.length === 0 && topSimilarity < thresholds.medium) {
         await queueAutoResearch(runtime, query, message, `low similarity (${(topSimilarity * 100).toFixed(0)}%)`);
         return {
-          text: `
+          text: `${embeddingNotice}
 ## Research Queued
 No high-confidence facts found (best match: ${(topSimilarity * 100).toFixed(0)}%). Research is now running.
 Total facts available: ${factCount}

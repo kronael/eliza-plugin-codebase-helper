@@ -56,8 +56,8 @@ Add to character file:
 6. **Store**: Findings saved to `facts/research/<topic>.yml`
 7. **Respond**: Bot generates response from findings and sends to user
 
-Research runs in background. User gets progress updates at 2min, 5min, 8min.
-10 minute timeout per request.
+Research runs in background. User gets progress updates at ~7min and ~15min.
+18 minute timeout per request.
 
 ### Research Question Extraction
 

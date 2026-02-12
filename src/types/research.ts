@@ -66,6 +66,8 @@ export interface ResearchRequest extends ResearchContext {
   result?: ResearchResult;
   /** Recent conversation history for context (formatted as chat transcript) */
   conversationContext?: string;
+  /** Memory ID of the message that triggered this request */
+  originalMessageId?: string;
 }
 
 /**
@@ -117,7 +119,7 @@ export function isResearchRequest(value: unknown): value is ResearchRequest {
     typeof obj.status === 'string' &&
     ['pending', 'in_progress', 'completed', 'failed'].includes(obj.status) &&
     typeof obj.trigger === 'string' &&
-    ['low_similarity', 'explicit', 'follow_up', 'auto_critique'].includes(obj.trigger)
+    ['low_similarity', 'explicit', 'follow_up', 'auto_critique', 'auto_knowledge_gap'].includes(obj.trigger)
   );
 }
 
