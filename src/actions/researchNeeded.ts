@@ -293,7 +293,7 @@ export const researchNeededAction: Action = {
     if (!llmResearchQuestion && !resolvedContext?.resolvedQuestion) {
       const memories = await runtime.getMemories({
         roomId: message.roomId,
-        tableName: 'memories',
+        tableName: 'messages',
         count: 10,
         unique: false,
       });

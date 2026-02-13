@@ -40,6 +40,7 @@ const MIN_QUESTION = 3;
 const MAX_AGE = 24 * 60 * 60 * 1000;
 const MIN_FINDING_LENGTH = 20;
 const LIST_MARKER_PATTERN = /^[\s]*[-*\d.)\]]+\s*/;
+const LOW_SIGNAL_QUESTION = /^(hi|hello|hey|helo|ok|okay|yes|yep|sure|redo|again|continue)[\s!?.,-]*$/i;
 
 // Read-only tools + Write(*/CLAUDE.md) for institutional knowledge
 // NOTE: npm/bun removed - can execute arbitrary code via package.json scripts
@@ -1200,7 +1201,7 @@ Output ONLY the verification list, no other text.`;
 
       const memories = await this.runtime.getMemories({
         roomId: roomId as `${string}-${string}-${string}-${string}-${string}`,
-        tableName: 'memories',
+        tableName: 'messages',
         count: historyCount,
         unique: false,
       });
@@ -1467,7 +1468,7 @@ Output ONLY the message, no quotes or prefixes.`,
     try {
       const memories = await this.runtime.getMemories({
         roomId: req.roomId as `${string}-${string}-${string}-${string}-${string}`,
-        tableName: 'memories',
+        tableName: 'messages',
         count: 3,
         unique: false,
       });
@@ -1547,6 +1548,17 @@ Output ONLY the message, no quotes or prefixes.`,
       return;
     }
 
+    // If the queued "question" was effectively a side-ping, don't emit a detached
+    // research answer. Ask whether to resume the prior technical thread instead.
+    if (LOW_SIGNAL_QUESTION.test(req.question.trim())) {
+      await this.sendDirectMessage(
+        req.roomId,
+        "I can resume the earlier technical thread now. Want me to continue from where we left off?"
+      );
+      logger.info(`[research] low-signal question follow-up converted to confirm-resume: "${req.question}"`);
+      return;
+    }
+
     // Block generic auto-triggered GENERAL topic follow-ups.
     // Both auto_knowledge_gap and low_similarity are auto
     // triggers that produce vague "general" research.
@@ -1593,6 +1605,7 @@ Now provide a follow-up message that:
 2. Delivers the findings clearly with specific file:line references
 3. Explains what you found in the actual code
 4. Maintains your energetic, thorough personality
+5. NEVER restart with a fresh self-introduction ("Hi I'm ..."). This is a continuation.
 
 This is a FOLLOW-UP message continuing the conversation above. Make it feel connected, not like a fresh response.`
       : `You are ${this.runtime.character.name}, an enthusiastic code evangelist.

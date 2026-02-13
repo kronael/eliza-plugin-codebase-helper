@@ -2,7 +2,6 @@ import type { Provider, IAgentRuntime, Memory, State, ProviderResult } from '@el
 import { logger } from '@elizaos/core';
 import { FactsService, Fact } from '../services/factsService';
 import { ResearchService } from '../services/researchService';
-import { isMetaQuestion, isVagueQuery } from '../utils/research_utils';
 
 /** High similarity threshold for primary/direct answer facts */
 const HIGH_SIMILARITY = 0.9;
@@ -38,15 +37,6 @@ async function queueAutoResearch(
   message: Memory,
   reason: string
 ): Promise<boolean> {
-  // Block vague/meta queries from auto-triggering research
-  if (isVagueQuery(query) || isMetaQuestion(query)) {
-    logger.info(
-      '[knowledge] blocking auto-research: ' +
-      `vague/meta query "${query.slice(0, 50)}"`
-    );
-    return false;
-  }
-
   const researchService = runtime.getService<ResearchService>('research_processor');
   if (!researchService) {
     logger.warn('[knowledge] research service not available for auto-queue');
