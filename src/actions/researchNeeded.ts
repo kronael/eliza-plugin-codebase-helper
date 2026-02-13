@@ -9,15 +9,10 @@ import type {
 import { logger } from '@elizaos/core';
 import { ResearchService } from '../services/researchService';
 import { FactsService } from '../services/factsService';
-import { CodebaseService } from '../services/codebaseService';
-import { isMetaQuestion } from '../utils/research_utils';
 
 const MIN_QUESTION_LENGTH = 3;
 const MAX_QUESTION_LENGTH = 5000;
 const HIGH_SIMILARITY_THRESHOLD = 0.7;
-
-const SHORT_AFFIRMATIVE =
-  /^(yes|yeah|yep|sure|go|do it|please|ok|let'?s go|go ahead|absolutely|definitely)[\s!.]*$/i;
 
 // Dedup cache: validate() fires 7+ times per message cycle
 const validateCache = new Map<string, { result: boolean; ts: number }>();
@@ -52,6 +47,42 @@ function validateQuestion(text: string | undefined | null): {
   }
 
   return { valid: true, question: trimmed };
+}
+
+async function rewriteResearchQuestion(
+  runtime: IAgentRuntime,
+  question: string,
+  originalText: string,
+  conversationContext: string
+): Promise<{ question?: string; clarification?: string }> {
+  const prompt = `
+You are MARINADE ATLAS, an assistant that turns vague requests into concrete research questions.
+
+Conversation context:
+${conversationContext || 'None'}
+
+User asked: "${originalText}"
+
+If you can form a precise question that should be researched, output:
+QUESTION: <your question>
+
+If you still need more detail, output:
+NEEDS_CLARIFICATION: <what you need to move forward> (keep it short)
+`;
+
+  const response = await runtime.generateText(prompt, { modelType: 'TEXT_SMALL' });
+  const text = response?.text?.trim() || '';
+  if (text.startsWith('QUESTION:')) {
+    const parsed = text.slice('QUESTION:'.length).trim();
+    return { question: parsed || question };
+  }
+  if (text.startsWith('NEEDS_CLARIFICATION:')) {
+    const detail = text.slice('NEEDS_CLARIFICATION:'.length).trim();
+    return {
+      clarification: detail || 'Can you restate the specific repo/feature you want researched?',
+    };
+  }
+  return { question };
 }
 
 /**
@@ -143,90 +174,9 @@ export const researchNeededAction: Action = {
     }
 
     const lowerText = text.toLowerCase().trim();
-
-    // Skip greetings and common non-questions
-    const skipPatterns = [
-      'hello',
-      'hi',
-      'hey',
-      'help',
-      'start',
-      'thanks',
-      'thank you',
-      'ok',
-      'okay',
-    ];
-    if (skipPatterns.some((p) => lowerText === p)) {
+    if (!lowerText) {
       validateCache.set(cacheKey, { result: false, ts: Date.now() });
       return false;
-    }
-
-    // Meta/reflexive questions about bot's own answers
-    if (isMetaQuestion(text)) {
-      logger.info(
-        '[research] meta question detected, skipping research'
-      );
-      validateCache.set(cacheKey, { result: false, ts: Date.now() });
-      return false;
-    }
-
-    // External system detection - keywords indicating external systems
-    // These indicate user is asking about external systems, not this bot
-    const researchSettings = runtime.character?.settings?.research as any;
-    const externalKeywords = researchSettings?.externalKeywords || [
-      'external',
-      'upstream',
-      'dependency',
-      'library',
-      'framework',
-      'third-party',
-      'api',
-      'sdk',
-    ];
-
-    const isExternalQuestion = externalKeywords.some((kw: string) => lowerText.includes(kw));
-
-    if (isExternalQuestion) {
-      // Check if local codebase has it
-      const service = runtime.getService<CodebaseService>('codebase');
-      if (service) {
-        try {
-          const results = await service.search(text, { maxResults: 1 });
-          if (results.length === 0) {
-            // External topic + not in local code = FORCE RESEARCH
-            logger.info('[research] external topic detected, forcing research');
-            validateCache.set(cacheKey, { result: true, ts: Date.now() });
-            return true;
-          }
-        } catch (error) {
-          // Search failed - assume external and trigger research
-          const msg = error instanceof Error ? error.message : String(error);
-          logger.warn(`[research] codebase search failed during validation: ${msg}`);
-          validateCache.set(cacheKey, { result: true, ts: Date.now() });
-          return true;
-        }
-      }
-    }
-
-    // Strong triggers - always research regardless of facts
-    const strongTriggers = [
-      'research',
-      'investigate',
-      'dig deeper',
-      'deep dive',
-      'analyze in detail',
-      'thorough',
-      'comprehensive',
-      'in depth',
-      'full analysis',
-    ];
-
-    for (const trigger of strongTriggers) {
-      if (lowerText.includes(trigger)) {
-        logger.debug(`[research] strong trigger matched: ${trigger}`);
-        validateCache.set(cacheKey, { result: true, ts: Date.now() });
-        return true;
-      }
     }
 
     // Check if we have relevant facts - auto-trigger if knowledge gap
@@ -338,56 +288,53 @@ export const researchNeededAction: Action = {
 
     let question = validation.question;
 
-    // Only do manual resolution if we don't have resolved context or LLM question
-    const needsManualResolution = !llmResearchQuestion && !resolvedContext?.resolvedQuestion &&
-      question.length < 20 && SHORT_AFFIRMATIVE.test(question);
-    logger.info(`[research] needs manual resolution: ${needsManualResolution} (llmQ=${!!llmResearchQuestion}, resolved=${!!resolvedContext?.resolvedQuestion}, len=${question.length})`);
+    let conversationContext = '';
 
-    if (needsManualResolution) {
+    if (!llmResearchQuestion && !resolvedContext?.resolvedQuestion) {
       const memories = await runtime.getMemories({
         roomId: message.roomId,
         tableName: 'memories',
         count: 10,
         unique: false,
       });
-      logger.info(`[research] got ${memories.length} memories for context resolution`);
-
-      // Get recent conversation (both user and bot messages)
-      const recentMessages = memories
+      logger.info(`[research] got ${memories.length} memories for context rewrite`);
+      conversationContext = memories
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-        .slice(0, 6);
-
-      // Build conversation context
-      const conversationContext = recentMessages
+        .slice(0, 6)
         .reverse()
-        .map(m => {
+        .map((m) => {
           const role = m.agentId === runtime.agentId ? 'Bot' : 'User';
           return `${role}: ${m.content?.text?.slice(0, 300) || ''}`;
         })
         .join('\n');
+    }
 
-      logger.info(`[research] context length: ${conversationContext.length}`);
+    const originalText = message.content?.text?.trim() || '';
 
-      if (conversationContext.length > 50) {
-        const resolved = await runtime.generateText(
-          `Given this conversation:\n\n${conversationContext}\n\nThe user just said "${question}" to confirm they want research.\n\nFormulate a specific, focused research question based on the conversation context. Output ONLY the question, nothing else.`,
-          { modelType: 'TEXT_SMALL' }
-        );
-        const resolvedText = resolved?.text?.trim();
-        logger.info(`[research] generateText returned: "${resolvedText?.slice(0, 80) || 'null'}"`);
-        if (resolvedText && resolvedText.length > 10) {
-          question = resolvedText;
-          logger.info(
-            `[research] resolved from context to: "${question.slice(0, 80)}"`
-          );
+    if (!llmResearchQuestion && !resolvedContext?.resolvedQuestion) {
+      const refinement = await rewriteResearchQuestion(
+        runtime,
+        question,
+        originalText,
+        conversationContext || ''
+      );
+      if (refinement.clarification) {
+        if (callback) {
+          await callback({
+            text: refinement.clarification,
+            action: 'REPLY',
+          });
         }
-      } else {
-        logger.warn(`[research] context too short (${conversationContext.length}), cannot resolve`);
+        logger.info('[research] clarification requested after LLM rewrite');
+        return {
+          success: false,
+          error: 'Clarification requested',
+        };
       }
+      question = refinement.question ?? question;
     }
 
     // Inform user what's being researched (especially after resolution)
-    const originalText = message.content?.text?.trim() || '';
     if (question !== originalText && callback) {
       await callback({
         text: `🔍 Researching: *${question.slice(0, 120)}*`,

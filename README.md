@@ -65,6 +65,13 @@ The LLM that decides to research also formulates the question via
 `<research_question>` XML field. This prevents "yes" becoming the research
 query when user confirms a suggestion.
 
+When no structured `research_question` is returned, the plugin performs a
+single LLM rewrite step that outputs either:
+- `QUESTION: ...` (queue research)
+- `NEEDS_CLARIFICATION: ...` (ask user for missing detail)
+
+This replaces fragile string-only detectors for meta/vague follow-ups.
+
 ### Allowed Tools
 
 Research has restricted tool access (security):
@@ -188,7 +195,7 @@ The bot can then answer questions about API usage, parameters, and responses.
 | Auth errors | Run `claude login` to refresh OAuth |
 | "yes" becomes research question | Add `<research_question>` to character prompt |
 | No facts found | Check `facts/` directory, run research first |
-| Timeout (10min) | Question too broad, be more specific |
+| Timeout (18min) | Question too broad, be more specific |
 
 ## License
 
