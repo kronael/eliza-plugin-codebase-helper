@@ -16,11 +16,17 @@ User Message
                                 |                   SHOW_STRUCTURE
                                 v                   READ_FILE
                      +--------------------+         RESEARCH_NEEDED
-                     | Two-tier results   |              |
-                     | Primary (>70%)     |              v
-                     | Context (40-70%)   |    +------------------+
-                     +--------------------+    | ResearchService  |
-                                               | (Claude Code)    |
+                     | Three-tier results |              |
+                     | Primary (>=90%)    |              v
+                     | Context (70-90%)   |    +------------------+
+                     | Weak    (40-70%)   |    | ResearchService  |
+                     +--------------------+    | (Opus research)  |
+                                               +------------------+
+                                                        |
+                                                        v
+                                               +------------------+
+                                               | Two-phase verify |
+                                               | (Sonnet model)   |
                                                +------------------+
                                                         |
                                                         v
@@ -52,7 +58,7 @@ User Message
 | READ_FILE | "show", "read" | Read specific file with line range |
 | SHOW_STRUCTURE | "structure", "tree" | Directory tree (3 levels) |
 | SEARCH_DOCS | "docs", "how to" | Search docsPath markdown files |
-| RESEARCH_NEEDED | Auto (<70% facts) or explicit | Spawn Claude Code |
+| RESEARCH_NEEDED | Auto (<90% facts) or explicit | Spawn Claude Code |
 | REQUEST_HELP | "I need help" | Start self-service session |
 | VIEW_STATS | admin command | Show conversation analytics |
 
@@ -61,7 +67,7 @@ User Message
 | Provider | Purpose |
 |----------|---------|
 | sessionGuard | Controls response based on session state |
-| knowledgeContext | Injects relevant facts into LLM prompt |
+| knowledgeContext | Three-tier facts injection (primary/context/weak) |
 | codebaseContext | Adds capability description |
 
 ### Evaluators
@@ -79,8 +85,9 @@ User Message
 2. knowledgeContext searches FactsService:
    - Generate query embedding
    - Cosine similarity against all facts
-   - Split: primary (>70%) and context (40-70%)
-3. LLM generates answer using injected facts
+   - Split into three tiers: primary (>=90%), context (70-90%), weak (40-70%)
+   - Summaries loaded (~8-12 lines per fact), full text on demand
+3. LLM generates answer using injected facts (primary tier only)
 4. conversationTracker logs entry to JSONL
 5. FeedbackService attaches reaction buttons (Telegram only)
 ```
@@ -88,18 +95,26 @@ User Message
 ### Question -> Answer (Knowledge Gap)
 
 ```
-1. knowledgeContext returns "Knowledge Gap" status
-2. researchNeeded.validate() returns true (best fact <70%)
+1. knowledgeContext returns "Knowledge Gap" status (no primary facts)
+2. researchNeeded.validate() returns true (best fact <90%)
 3. ResearchService.queueRequest() adds to queue
 4. LLM sends "researching..." message to user
-5. Poll loop picks up request (every 1s):
-   a. Build prompt with conversation context
+5. isFollowUpRelevant() checks stale follow-ups:
+   - originalMessageId tracking + keyword overlap
+   - Auto-triggered GENERAL topic follow-ups silently dropped
+6. Poll loop picks up request (every 5s):
+   a. Build prompt with conversation context + proactive repo cloning
    b. Spawn: claude -p <prompt> --allowedTools <tools>
    c. Parse structured output (COMPREHENSIVE/ANSWER/SOURCES)
-   d. Extract findings, save via FactsService.saveFact()
-   e. Hot-reload facts into memory
-6. generateAndSendResponse() rewrites findings in bot personality
-7. Send response to original room via client service
+   d. Two-phase verification (Sonnet):
+      - Phase 1: gather disproval evidence per finding
+      - Phase 2: assess findings against disproval evidence
+      - Rejected findings dropped, stats saved in YAML headers
+   e. Save verified findings via FactsService.saveFact()
+   f. Hot-reload facts into memory
+7. Progress updates at ~7min and ~15min
+8. generateAndSendResponse() rewrites findings in bot personality
+9. Send response to original room via client service
 ```
 
 ### Feedback -> Fact Save
@@ -126,8 +141,9 @@ pending -> in_progress -> completed
 - Queue stored in runtime cache (`research_queue`)
 - Completed/failed requests cleaned after 24h
 - Max 100 pending requests
-- 30 minute timeout per research
+- 18 minute timeout per research, 120s per verification batch
 - Deduplication by normalized question text
+- Stale follow-up filtering via originalMessageId + keyword overlap
 
 ### Help Session Lifecycle
 
@@ -232,11 +248,12 @@ public/                           # Dashboard HTML
 
 | Constant | Value | Location |
 |----------|-------|----------|
-| POLL_INTERVAL | 1000ms | researchService |
-| TIMEOUT | 1800000ms (30min) | researchService |
+| POLL_INTERVAL | 5000ms | researchService |
+| TIMEOUT | 1080000ms (18min) | researchService |
 | MAX_QUEUE | 100 | researchService |
 | MAX_QUESTION | 5000 chars | researchService |
 | MIN_FINDING_LENGTH | 20 chars | researchService |
+| VERIFY_BATCH_TIMEOUT | 120000ms (2min) | researchService |
 
 ### Facts
 
@@ -245,7 +262,8 @@ public/                           # Dashboard HTML
 | MIN_FACT_LENGTH | 10 | factsService |
 | MAX_FACT_LENGTH | 2000 | factsService |
 | EMBEDDING_BATCH_SIZE | 10 | factsService |
-| HIGH_SIMILARITY | 0.7 | knowledgeContext |
+| HIGH_SIMILARITY | 0.9 | knowledgeContext |
+| MEDIUM_SIMILARITY | 0.7 | knowledgeContext |
 | LOW_SIMILARITY | 0.4 | knowledgeContext |
 | MAX_PRIMARY | 3 | knowledgeContext |
 | MAX_CONTEXT | 5 | knowledgeContext |

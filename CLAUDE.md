@@ -18,7 +18,11 @@
 - FeedbackService only works with Telegram (registers on telegraf bot)
 - npm/bun intentionally removed from allowed Claude Code tools (RCE risk)
 - Write only allowed to `*/CLAUDE.md` for institutional knowledge
-- Research timeout is 10min (TIMEOUT constant)
+- Research timeout is 18min (TIMEOUT constant), verification batch timeout 120s
+- Two-phase verification: Opus researches, Sonnet cross-checks (disproval + assessment)
+- Rejected findings are dropped entirely, only stats saved in YAML headers
+- Auto-triggered GENERAL topic follow-ups are silently dropped
+- isFollowUpRelevant uses originalMessageId tracking + keyword overlap
 - HelpSessionManager serviceType is `help_session_manager`
 - Routes use `/evangelist/` prefix
 - POLL_INTERVAL is 5s - uses `processing` flag to prevent overlap

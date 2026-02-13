@@ -51,13 +51,17 @@ Add to character file:
 1. **Trigger**: LLM outputs `RESEARCH_NEEDED` action when knowledge gap detected
 2. **Queue**: Request added to in-memory queue with conversation context
 3. **Poll**: ResearchService polls queue every 5s, processes pending requests
-4. **Execute**: Claude Code CLI invoked with read-only tools + web search
-5. **Parse**: Output parsed into comprehensive findings, answer, sources
-6. **Store**: Findings saved to `facts/research/<topic>.yml`
-7. **Respond**: Bot generates response from findings and sends to user
+4. **Execute**: Claude Code CLI (Opus) invoked with read-only tools + web search
+5. **Parse**: Output parsed into findings, answer, sources
+6. **Verify**: Two-phase fact verification via Sonnet:
+   - Phase 1 (disproval): gather counter-evidence for each finding
+   - Phase 2 (assessment): evaluate findings against disproval evidence
+   - Rejected findings are dropped; only stats saved in YAML headers
+7. **Store**: Verified findings saved to `facts/research/<topic>.yml`
+8. **Respond**: Bot generates response from findings and sends to user
 
 Research runs in background. User gets progress updates at ~7min and ~15min.
-18 minute timeout per request.
+18 minute timeout per request, 120s per verification batch.
 
 ### Research Question Extraction
 
@@ -83,8 +87,9 @@ Research has restricted tool access (security):
 ## Facts System
 
 YAML-based knowledge store in `facts/` directory. Git-trackable, loaded at
-startup, searchable via embeddings. Facts are automatically verified against
-the codebase before being saved.
+startup, searchable via embeddings. Facts are verified via two-phase
+disproval/assessment before saving. Three-tier confidence when loading:
+primary (>=90%), context (70-90%), weak (40-70%).
 
 ### Structure
 
@@ -107,8 +112,8 @@ findings:
   - "Stake accounts are delegated to validators selected by the algorithm"
 ```
 
-Facts are loaded as summaries in context (~8-12 lines per fact) for efficiency.
-The bot can read full facts on demand using the path reference shown in summaries.
+Facts are loaded as summaries (~8-12 lines per fact) for efficiency.
+The bot reads full facts on demand using the path reference in summaries.
 
 ### Seed Facts
 
@@ -154,8 +159,8 @@ The bot can then answer questions about API usage, parameters, and responses.
 | `research.conversationHistoryMaxChars` | Context char limit (default: 2000) |
 | `research.enableFactVerification` | Verify facts before saving (default: true) |
 | `research.verificationBatchSize` | Facts per verification batch (default: 10) |
-| `research.knowledgeGapThreshold` | High similarity threshold (default: 0.7) |
-| `research.contextSimilarityThreshold` | Low similarity threshold (default: 0.4) |
+| `research.knowledgeGapThreshold` | Primary tier threshold (default: 0.9) |
+| `research.contextSimilarityThreshold` | Context tier threshold (default: 0.7) |
 | `restrictToSessions` | Require "I need help" to respond |
 | `masterUsers` | Usernames for admin notifications |
 
